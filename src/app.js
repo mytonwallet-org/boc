@@ -61,6 +61,12 @@ export function start(api) {
   const draftIcon = '<svg class="dr" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.6"></circle></svg>';
   const copyIcon = '<svg aria-hidden="true" viewBox="0 0 14 14"><rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.2"></rect><path d="M9.5 2.5V2a.9.9 0 0 0-.9-.9H2.9A.9.9 0 0 0 2 2v5.6c0 .5.4.9.9.9h.6"></path></svg>';
 
+  const linkIcon = '<svg aria-hidden="true" viewBox="0 0 14 14"><path d="M6 2.5H3.4A1.4 1.4 0 0 0 2 3.9v6.7A1.4 1.4 0 0 0 3.4 12h6.7a1.4 1.4 0 0 0 1.4-1.4V8"></path><path d="M8.5 1.5h4v4M12.5 1.5 7 7"></path></svg>';
+  const explorer = (address) => `https://tonscan.org/address/${encodeURIComponent(address)}`;
+  // The tree is one tab stop, so a link inside a row is reached by pointer only; the same link in the details pane takes focus.
+  const explorerLink = (address, cls, focusable) => `<a class="${cls}" href="${explorer(address)}" target="_blank" rel="noopener noreferrer"${focusable ? '' : ' tabindex="-1"'} aria-label="Открыть адрес в Tonscan" title="Открыть в Tonscan">${linkIcon}</a>`;
+  const prose = (text, links) => (links || []).reduce((html, [short, address]) => html.split(esc(short)).join(`<a class="pa" href="${explorer(address)}" target="_blank" rel="noopener noreferrer" title="${esc(address)} · открыть в Tonscan">${esc(short)}${linkIcon}</a>`), esc(text));
+
   const hidden = (node) => node.meta && !showMeta;
   const parentOf = (node) => (node.parent === null ? null : nodes[node.parent]);
   function path(node) {
@@ -119,12 +125,12 @@ export function start(api) {
   // Groups are spaced by margin, not by characters, so a hand selection copies the value intact.
   const groups = (text, size) => text.match(new RegExp(`.{1,${size}}`, 'g')).map((part) => `<span class="g4">${esc(part)}</span>`).join('<wbr>');
   const copyButton = (value, what) => `<button type="button" class="cpi" data-copy="${esc(value)}" aria-label="Скопировать ${esc(what)}" title="Скопировать">${copyIcon}</button>`;
-  function renderStandard() {
+  function summary(inPane) {
     const story = set.story;
     const call = story.verdict;
     const mark = (item) => (item.warn ? warnIcon : item.ok ? okIcon : '');
     const value = (row) => `<span class="kv-v${row.warn ? ' warn' : ''}"><span class="kv-t">${row.warn ? warnIcon : ''}${esc(row.value)}</span>`
-      + (row.address ? `<span class="addr"><span class="mono">${esc(row.address)}</span>${copyButton(row.address, 'адрес')}</span>` : '')
+      + (row.address ? `<span class="addr"><span class="mono">${esc(row.address)}</span>${copyButton(row.address, 'адрес')}${explorerLink(row.address, 'cpi', true)}</span>` : '')
       + (row.hash ? `<span class="addr"><span class="mono">${groups(row.hash, 4)}</span>${copyButton(row.hash, 'хэш')}</span>` : '')
       + (row.note ? `<span class="note">${esc(row.note)}</span>` : '') + '</span>';
     const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
@@ -140,12 +146,14 @@ export function start(api) {
       : `<ul class="checks">${story.checks.map((c) => `<li class="${c.warn ? 'warn' : ''}">${mark(c)}${esc(c.text)}</li>`).join('')}</ul>`;
     const acts = story.actions.map((act, i) => `<li><h2>${story.actions.length > 1 ? `<span class="num">${i + 1}</span>` : ''}${esc(act.title)}</h2>`
       + kv(act.to) + (act.amount ? kv({ label: 'Сумма', value: act.amount }) : '') + act.rows.map(kv).join('') + '</li>').join('');
-    el('standard').innerHTML = '<div class="col">'
-      + `<div class="verdict tone-${call.tone}"><h1>${toneIcon(call.tone)}<span>${esc(call.title)}</span></h1>${story.fileTitle ? `<p class="ftitle">${esc(story.fileTitle)}</p>` : ''}<p class="plain">${esc(story.plain)}</p>${problems}${call.next ? `<p class="next">${esc(call.next)}</p>` : ''}</div>`
+    return `<div class="verdict tone-${call.tone}"><h1>${toneIcon(call.tone)}<span>${esc(call.title)}</span></h1>${story.fileTitle ? `<p class="ftitle">${esc(story.fileTitle)}</p>` : ''}<p class="plain">${prose(story.plain, story.links)}</p>${problems}${call.next ? `<p class="next">${esc(call.next)}</p>` : ''}</div>`
       + hash
       + (term || story.facts.length ? `<div class="meta">${term}${story.facts.map(kv).join('')}</div>` : '')
       + `<ol class="acts">${acts}</ol>`
-      + `<p class="foot">Страница читает, о чём сообщения просят получателя; выполнит ли он просьбу, зависит от его кода и состояния. Перепроверить: режим Pro показывает, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p></div>`;
+      + `<p class="foot">Страница читает, о чём сообщения просят получателя; выполнит ли он просьбу, зависит от его кода и состояния. Перепроверить: ${inPane ? 'дерево слева показывает' : 'режим Pro показывает'}, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p>`;
+  }
+  function renderStandard() {
+    el('standard').innerHTML = `<div class="col">${summary(false)}</div>`;
   }
 
   // The two modes are independent views of one file: switching keeps each one's own scroll and selection.
@@ -178,7 +186,8 @@ export function start(api) {
       const guides = Array.from({ length: depth }, (unused, k) => `linear-gradient(var(--line), var(--line)) calc(var(--step) * ${k} + 7px) 0 / 1px 100% no-repeat`).join(', ');
       const classes = ['r', `k-${node.kind}`, node.meta ? 'meta' : '', node.warn !== undefined ? 'warn' : '', node === row ? 'on' : ''].filter(Boolean).join(' ');
       const toggle = kids ? `<button type="button" class="tw" tabindex="-1" data-toggle="${node.id}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Свернуть' : 'Развернуть'}">${chevron}</button>` : '<span class="sp"></span>';
-      const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}">${esc(node.short || node.value || '')}</span>`;
+      const text = node.kind === 'file' ? set.story.verdict.title : node.short || node.value || '';
+      const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}"><span class="rt">${esc(text)}</span>${node.address ? explorerLink(node.address, 'xl', false) : ''}</span>`;
       return `<div class="${classes}" role="treeitem" id="row-${node.id}" data-id="${node.id}" aria-selected="${node === row}"${kids ? ` aria-expanded="${isOpen}"` : ''} style="--d: ${depth}">`
         + `<span class="gt">${node.warn !== undefined ? warnIcon : ''}</span>`
         + `<span class="rl"${guides ? ` style="background: ${guides}"` : ''}>${toggle}<span class="nm${node.mono ? ' mono' : ''}">${esc(node.label)}</span>${inside ? `<span class="cnt">${warnIcon}${inside}</span>` : ''}</span>${value}</div>`;
@@ -213,6 +222,7 @@ export function start(api) {
   }
 
   function paint(node, full, part) {
+    if (node && node.kind === 'file') node = null;
     nibbles.forEach((nibble, n) => {
       const from = n * 4;
       const overlap = node && node.b0 < from + 4 && from < node.b1;
@@ -251,11 +261,16 @@ export function start(api) {
     const size = node.b1 - node.b0;
     const value = node.value;
     const folded = el('details').classList.contains('min');
+    if (node.kind === 'file') {
+      el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button><div class="sum">${summary(true)}</div>`;
+      el('details').scrollTop = 0;
+      return;
+    }
     const rows = [`<dt>Байты</dt><dd class="mono">${span(node)}</dd>`];
     if (node.bits) rows.push(`<dt>Биты</dt><dd>${node.bits[0] === node.bits[1] ? node.bits[0] : `${node.bits[0]}–${node.bits[1]}`} в ячейке ${node.cell} · ${size} ${plural(size, 'бит', 'бита', 'бит')}</dd>`);
     if (node.hex) rows.push(`<dt>Код</dt><dd class="mono">${esc(node.hex)}</dd>`);
     if (node.was) rows.push(`<dt>В исходнике</dt><dd class="mono">${esc(node.was)}</dd>`);
-    if (node.hash && node.parent === null && set.story.print && set.multisig) rows.push(`<dt>${esc(set.story.print.label)}</dt><dd><span class="mono">${set.story.print.hash.slice(0, 12)}…${set.story.print.hash.slice(-12)}</span></dd>`);
+    if (node.hash && parentOf(node) && parentOf(node).kind === 'file' && set.story.print && set.multisig) rows.push(`<dt>${esc(set.story.print.label)}</dt><dd><span class="mono">${set.story.print.hash.slice(0, 12)}…${set.story.print.hash.slice(-12)}</span></dd>`);
     if (node.hash) rows.push(`<dt>Хэш ячейки</dt><dd><span class="mono" title="${node.hash}">${node.hash.slice(0, 12)}…${node.hash.slice(-12)}</span> <button type="button" class="cp" data-copy="${node.hash}">Скопировать</button></dd>`);
     if (node.links) rows.push(`<dt>Куда</dt><dd>${node.links.map((link) => `<button type="button" class="lk in" data-go="${link.node}">${esc(link.label)}</button>`).join('')}</dd>`);
     if (node.leaf && !aligned(node)) {
@@ -265,7 +280,7 @@ export function start(api) {
     el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button>`
       + `${trail ? `<div class="crumb">${trail}</div>` : ''}`
       + `<h2${node.mono && node.kind === 'op' ? ' class="mono"' : ''}>${esc(node.label)}</h2>`
-      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${esc(value)}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
+      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${esc(value)}${node.address ? explorerLink(node.address, 'xl', true) : ''}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
       + (node.warn !== undefined ? `<div class="dw">${warnIcon}<span>${esc(node.raw ? 'Страница не знает формат этих данных' : set.warnings[node.warn].text)}</span></div>` : '')
       + (node.note && node.warn === undefined ? `<p class="dn">${esc(node.note)}</p>` : '')
       + `<dl class="loc">${rows.join('')}</dl>`
@@ -448,6 +463,7 @@ export function start(api) {
     sheet.setAttribute('aria-expanded', String(!folded));
   });
 
+  const closeIcon = '<svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2 2 8"></path></svg>';
   let files = [];
   let current = 0;
   let plan = null;
@@ -464,13 +480,14 @@ export function start(api) {
   }
   function renderRail() {
     el('plan').innerHTML = plan
-      ? `<span class="muted">План</span> <span class="mono">${esc(plan.name)}</span><button type="button" class="drop" id="drop-plan" aria-label="Убрать план" title="Убрать план"><svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2 2 8"></path></svg></button>`
+      ? `<span class="muted">План</span> <span class="mono">${esc(plan.name)}</span><button type="button" class="drop" id="drop-plan" aria-label="Убрать план" title="Убрать план">${closeIcon}</button>`
       : api.readPlan && files.some((f) => f.view && f.view.multisig) ? '<span class="muted">План не загружен</span>' : '';
-    el('app').classList.toggle('many', files.length > 1);
-    el('rail').innerHTML = files.map((f, i) => {
+    el('app').classList.toggle('many', files.length > 0);
+    el('rail').innerHTML = files.length ? `<div class="ph"><span>Файлы</span><span>${files.length}</span></div><div class="fl">${files.map((f, i) => {
       const tone = f.view ? f.view.story.verdict.tone : 'warn';
-      return `<button type="button" class="fi${i === current ? ' on' : ''}" data-file="${i}" aria-current="${i === current}">${toneIcon(tone)}<span class="fn mono">${esc(f.name)}</span></button>`;
-    }).join('');
+      return `<div class="fi${i === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${i === current}">${toneIcon(tone)}<span class="fn mono">${esc(f.name)}</span></button>`
+        + `<button type="button" class="fx" data-close="${i}" aria-label="Убрать ${esc(f.name)} из списка" title="Убрать из списка">${closeIcon}</button></div>`;
+    }).join('')}</div>` : '';
   }
   let planError = '';
   // A refusal written by this page is already Russian; anything else came from a library and is shown under a plain heading.
@@ -481,8 +498,13 @@ export function start(api) {
     renderRail();
     if (planError) el('plan').innerHTML = `${warnIcon} <span>${esc(planError)}</span>`;
     const f = files[current];
-    if (!f) return;
     const fname = el('fname');
+    if (!f) {
+      el('app').classList.add('empty');
+      el('error').hidden = true;
+      fname.textContent = '';
+      return;
+    }
     fname.textContent = f.view ? f.name : '';
     fname.classList.toggle('mono', !f.pasted);
     if (f.view) {
@@ -507,12 +529,12 @@ export function start(api) {
         planError = `План ${name} не прочитан: ${error instanceof SyntaxError ? 'это не JSON' : error.message}`;
       }
     }
-    if (orders.length) {
-      const known = plan && api.planFiles ? api.planFiles(plan.value) : [];
-      const rank = (name) => (known.indexOf(name) < 0 ? known.length : known.indexOf(name));
-      files = orders.sort((x, y) => rank(x.name) - rank(y.name) || x.name.localeCompare(y.name));
-      current = 0;
-    }
+    // Files add up across drops, as in an editor's list of open files; one dropped again under the same name replaces the old copy.
+    const fresh = new Set(orders.map((o) => o.name));
+    const known = plan && api.planFiles ? api.planFiles(plan.value) : [];
+    const rank = (name) => (known.indexOf(name) < 0 ? known.length : known.indexOf(name));
+    files = [...files.filter((f) => !fresh.has(f.name)), ...orders].sort((x, y) => rank(x.name) - rank(y.name) || x.name.localeCompare(y.name));
+    if (orders.length) current = files.findIndex((f) => fresh.has(f.name));
     rebuild();
     refresh();
   }
@@ -532,6 +554,14 @@ export function start(api) {
   });
   document.addEventListener('click', (event) => {
     if (event.target.closest('#drop-plan')) { plan = null; rebuild(); refresh(); return; }
+    const close = event.target.closest('[data-close]');
+    if (close) {
+      const at = Number(close.dataset.close);
+      files.splice(at, 1);
+      current = Math.max(0, Math.min(at < current ? current - 1 : current, files.length - 1));
+      refresh();
+      return;
+    }
     const item = event.target.closest('[data-file]');
     if (item) { current = Number(item.dataset.file); refresh(); }
   });
@@ -541,7 +571,7 @@ export function start(api) {
     event.preventDefault();
     current = (current + step + files.length) % files.length;
     refresh();
-    el('rail').querySelector('.on').focus();
+    el('rail').querySelector('.on .fb').focus();
   });
   ['dragenter', 'dragover'].forEach((type) => document.addEventListener(type, (event) => { event.preventDefault(); el('app').classList.add('dragging'); }));
   ['dragleave', 'drop'].forEach((type) => document.addEventListener(type, (event) => {

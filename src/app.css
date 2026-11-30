@@ -61,8 +61,13 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .tw[aria-expanded="false"] svg{transform:rotate(-90deg)}
 .sp{flex:none;width:16px}
 .cnt{flex:none;display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-weight:600}
-.rv{overflow:hidden;text-overflow:ellipsis}
-.r.meta .rl,.r.meta .rv,.r.k-cell .rv,.r.k-group .rv,.rv.hx{color:var(--muted)}
+.rv{display:flex;align-items:center;min-width:0}
+.rt{overflow:hidden;text-overflow:ellipsis}
+.xl{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;margin-left:2px;border-radius:4px;color:var(--muted)}
+.xl:hover{color:var(--link)}
+.xl svg,.pa svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.r.meta .rl,.r.meta .rv,.r.k-cell .rv,.r.k-group .rv,.r.k-file .rv,.rv.hx{color:var(--muted)}
+.r.k-file .nm{font-weight:600}
 .r.warn:not(.k-cell) .rv{font-weight:600;color:var(--fg)}
 
 .fold{display:none}
@@ -70,6 +75,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .det h2{margin:2px 0 0;font-size:16px;line-height:24px;font-weight:600}
 .det h2.mono{font-size:15px}
 .dv{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:4px;overflow-wrap:anywhere}
+.dv .xl{vertical-align:-5px;margin-left:4px}
 .cp{color:var(--link);font-size:12px}
 .cp:hover{text-decoration:underline}
 .dn{margin:8px 0 0;max-width:62ch}
@@ -139,12 +145,19 @@ html,body{height:auto}
 
 /* Body: the list of opened files on the left once there is more than one, the selected file's view beside it. */
 .body{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
-.app.many .body{grid-template-columns:200px minmax(0,1fr)}
-.rail{display:none;overflow:auto;padding:10px 12px 16px 0;border-right:1px solid var(--line)}
+.app.many .body{grid-template-columns:220px minmax(0,1fr)}
+.rail{display:none;overflow:auto;padding:0 12px 16px 0;border-right:1px solid var(--line)}
 .app.many .rail{display:block}
-.fi{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border-radius:6px;text-align:left}
+.fl{padding-top:4px}
+.fi{display:flex;align-items:center;height:var(--row);border-radius:5px}
 .fi:hover{background:var(--hover)}
 .fi.on{background:var(--sel)}
+.fb{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:100%;padding:0 4px 0 8px;text-align:left}
+.fx{flex:none;display:none;place-items:center;width:20px;height:20px;margin-right:2px;border-radius:4px}
+.fi:hover .fx,.fi.on .fx,.fx:focus-visible{display:grid}
+.fx:hover{background:var(--hover-band)}
+.fx svg{width:9px;height:9px;stroke:var(--muted);stroke-width:1.5;stroke-linecap:round}
+.fx:hover svg{stroke:var(--fg)}
 .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .view{display:grid;grid-template-rows:auto minmax(0,1fr);min-width:0;min-height:0}
 .app.many .view{padding-left:16px}
@@ -163,6 +176,11 @@ html,body{height:auto}
 .open:hover{background:var(--hover)}
 .open:focus-within{outline:2px solid var(--sel-edge);outline-offset:1px}
 .open input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.cta{display:flex;justify-content:center;margin:28px 0 8px}
+.open.big{display:inline-flex;align-items:center;min-height:48px;padding:0 32px;border-color:var(--fg);border-radius:10px;background:var(--fg);color:var(--bg);font-size:16px;font-weight:600}
+.open.big:hover{background:#000}
+.app.empty .bar .open{display:none}
+.app.empty .bar:not(:has(#plan:not(:empty))){border-bottom-color:transparent}
 .app[data-mode="std"] .main,.app[data-mode="std"] .top,.app[data-mode="std"] #size,.app[data-mode="std"] #status{display:none}
 .app[data-mode="pro"] .std{display:none}
 .app.empty .top,.app.empty .std,.app.empty .main,.app.empty #size,.app.empty #status,.app.empty .modes{display:none}
@@ -227,6 +245,21 @@ html,body{height:auto}
 .note{color:var(--muted);font-size:13.5px;line-height:20px;overflow-wrap:anywhere}
 .cpi{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:5px;color:var(--muted)}
 .cpi:hover{background:var(--hover);color:var(--fg)}
+.pa{color:inherit;text-decoration:none;white-space:nowrap}
+.pa svg{margin-left:3px;vertical-align:-1px;color:var(--muted)}
+.pa:hover,.pa:hover svg{color:var(--link)}
+
+/* The same account of the file inside the middle pane of Pro, shown for the node of the whole file. */
+.det{container-type:inline-size}
+.sum{font-size:14px;line-height:22px}
+.sum .verdict{padding-block:2px 16px}
+.sum .verdict h1{font-size:18px;line-height:26px}
+.sum .verdict .plain{font-size:15px;line-height:23px}
+.sum .ftitle,.sum .verdict .plain,.sum .verdict .next,.sum .probs{margin-left:0}
+.sum .hash,.sum .meta,.sum .acts>li,.sum .foot{padding-left:0}
+.sum .num{margin-left:0}
+.sum .kv{grid-template-columns:minmax(0,1fr);padding:4px 0}
+@container (min-width:600px){.sum .kv{grid-template-columns:190px minmax(0,1fr);padding:3px 0}}
 .cpi svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.3}
 .cpi .ok{width:12px;height:10px}
 
@@ -240,7 +273,10 @@ html,body{height:auto}
 .open{min-height:40px;display:inline-flex;align-items:center}
 .body,.app.many .body{display:block}
 .app.many .rail{display:flex;flex-wrap:wrap;gap:4px;padding:10px 0;border-right:0;border-bottom:1px solid var(--line)}
+.rail .ph{display:none}
+.fl{display:contents}
 .fi{width:auto;height:36px}
+.fx{display:grid;width:32px;height:32px}
 .app.many .view{padding-left:0}
 .std{overflow:visible}
 .intro{padding-block:32px}

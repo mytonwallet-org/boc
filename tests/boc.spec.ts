@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
 import { buildView } from '../src/story';
-import { knownOps, opName, sendModeText, ton } from '../src/words';
+import { knownOps, opName, proseLinks, sendModeText, shortAddress, ton } from '../src/words';
 
 const POOL = new Address(0, Buffer.alloc(32, 0x11));
 const OWNER = new Address(0, Buffer.alloc(32, 0x22));
@@ -37,7 +37,7 @@ describe('the page reads any bag of cells', () => {
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([false, 0, 'Внутреннее сообщение', 'info']);
     expect(cellTitles(v)).toEqual(['сообщение', 'команда']);
     expect([field(v, 'op'), field(v, 'amount'), field(v, 'destination')]).toEqual(['jetton transfer', '1000000', OWNER.toString()]);
-    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 6)}…${OWNER.toString().slice(-6)}, приложено ${ton(toNano('0.05'))}.`);
+    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 4)}···${OWNER.toString().slice(-4)}, приложено ${ton(toNano('0.05'))}.`);
   });
 
   it('a text comment reads as the text', () => {
@@ -102,8 +102,8 @@ describe('the page reads any bag of cells', () => {
   it('a file with two roots shows both', () => {
     const file = Buffer.from('b5ee9c72010102020005000100021200 00'.replace(/ /g, ''), 'hex');
     const v = buildView(new Uint8Array(file), 'two.boc');
-    expect([v.story.verdict.title, v.roots.length]).toEqual(['Файл с 2 корнями', 3]);
-    expect(v.nodes.filter((n) => n.kind === 'cell' && n.parent === null).map((n) => n.label)).toEqual(['Ячейка 0 · не разобрано', 'Ячейка 1 · пустая ячейка']);
+    expect([v.story.verdict.title, v.nodes[v.roots[0]].children.length]).toEqual(['Файл с 2 корнями', 3]);
+    expect(v.nodes.filter((n) => n.kind === 'cell' && n.parent === v.roots[0]).map((n) => n.label)).toEqual(['Ячейка 0 · не разобрано', 'Ячейка 1 · пустая ячейка']);
   });
 
   it('base64 and hex text read the same as the binary file, and anything else is refused in Russian', () => {
@@ -387,8 +387,49 @@ describe('crafted files', () => {
   });
 });
 
+describe('addresses', () => {
+  const v = view(transfer);
+  const owner = OWNER.toString();
+  it('are cut the way the wallet app cuts them, and keep the whole address beside the cut', () => {
+    expect(shortAddress(owner)).toBe(`${owner.slice(0, 4)}···${owner.slice(-4)}`);
+    const node = v.nodes.find((n) => n.leaf && n.label === 'destination')!;
+    expect([node.short, node.value, node.address]).toEqual([shortAddress(owner), owner, owner]);
+    expect(v.nodes.filter((n) => n.address).every((n) => n.address === n.value)).toBe(true);
+  });
+  it('in the plain sentence each short form is tied to its address', () => {
+    expect(v.story.links).toEqual([[shortAddress(owner), owner]]);
+    expect(v.story.plain).toContain(shortAddress(owner));
+    const order = view(v1Order);
+    expect(order.story.links!.length).toBeGreaterThan(0);
+    for (const [short, full] of order.story.links!) expect([order.story.plain.includes(short), shortAddress(full)]).toEqual([true, short]);
+  });
+  it('two addresses with one short form are linked from the sentence as neither', () => {
+    const twin = `${owner.slice(0, 4)}${'A'.repeat(owner.length - 8)}${owner.slice(-4)}`;
+    expect(proseLinks([owner, twin, POOL.toString()])).toEqual([[shortAddress(POOL.toString()), POOL.toString()]]);
+    expect(proseLinks([owner, owner])).toEqual([[shortAddress(owner), owner]]);
+  });
+});
+
+describe('the node of the whole file', () => {
+  it('holds every root and is what Pro opens on when nothing is flagged', () => {
+    const v = view(transfer);
+    const file = v.nodes[v.roots[0]];
+    expect([v.roots.length, file.kind, file.parent, v.select]).toEqual([1, 'file', null, file.id]);
+    expect(file.children.map((id) => v.nodes[id].parent)).toEqual(file.children.map(() => file.id));
+    expect([file.b0, file.b1]).toEqual([0, Math.max(...v.nodes.filter((n) => n !== file).map((n) => n.b1))]);
+  });
+  it('a flagged field is still opened first', () => {
+    const v = view(beginCell().storeUint(0xdeadbeef, 32).storeUint(0, 7).endCell());
+    expect(v.warnings.length ? v.select === v.warnings[0].targets[0].node : v.select === v.roots[0]).toBe(true);
+  });
+});
+
 describe('the published page', () => {
   const html = buildPage();
+  it('opens an address in the explorer in a new tab without telling it where the click came from', () => {
+    expect(html).toContain('https://tonscan.org/address/');
+    expect(html).toMatch(/target="_blank" rel="noopener noreferrer"/);
+  });
   it('forbids itself every network request', () => {
     expect(html).toContain(`content="default-src 'none';`);
     expect(html).not.toMatch(/<(link|img|iframe)\b[^>]*\b(href|src)="https?:/i);

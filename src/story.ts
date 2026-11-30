@@ -1,8 +1,8 @@
 import { Address, Cell, Dictionary } from '@ton/core';
 import { BocFile, parseFile } from './bocFile';
-import { Extension, Found, Layout, Role, UNREAD_BODY, buildLayout } from './layout';
+import { Extension, Found, Layout, Node, Role, UNREAD_BODY, buildLayout } from './layout';
 import { MultisigV2Op, V1_NEW_QUERY_CUTOFF } from './ops';
-import { bytesWord, cellsWord, local, messagesWord, plural, sendModeText, ton, utc } from './words';
+import { bytesWord, cellsWord, local, messagesWord, plural, proseLinks, sendModeText, shortAddress, ton, utc } from './words';
 
 // A row names one thing the file sets. An address row carries a name for it as value and the address itself apart.
 export type Row = { label: string; value: string; address?: string; hash?: string; ok?: boolean; warn?: boolean; note?: string };
@@ -12,10 +12,12 @@ export type Verdict = { tone: 'ok' | 'warn' | 'draft' | 'info'; title: string; n
 export type Story = {
   verdict: Verdict; plain: string; actions: Action[]; checks: Check[]; print?: { label: string; hash: string; why: string; copy: boolean };
   term?: { expires: number; lastSend: number }; facts: Row[]; fileTitle?: string;
+  // Short forms of addresses in the plain sentence, each with the address it stands for.
+  links?: [string, string][];
 };
 export type ViewSet = Layout & { story: Story; summary: string; label: string; clock: null; select: number; problems: string[]; multisig: boolean };
 
-const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-6)}` : 'не задан');
+const short = (a?: string) => (a ? shortAddress(a) : 'не задан');
 type MessageFound = Extract<Found, { kind: 'message' }>;
 const takesAll = (m: MessageFound) => m.mode !== undefined && (m.mode & 128) !== 0;
 export const amountOf = (m: MessageFound) => (takesAll(m) ? 'весь баланс' : m.mode !== undefined && m.mode & 64 ? 'остаток входящей суммы' : m.value === undefined ? '' : ton(m.value));
@@ -33,11 +35,11 @@ const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join
 const digits = (v = '') => v.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const isSet = (v?: string) => Boolean(v && isAddress(v));
 
-type Told = Action & { part: string };
+type Told = Action & { part: string; mentions: (string | undefined)[] };
 
 // Commands of the standard liquid staking pool, told by what they change rather than by their op name.
 // An op alone proves neither its arguments nor what the recipient is, so a command is told only once its fields were read, and of "the recipient".
-function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
+function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount' | 'mentions'> | undefined {
   const f = (name: string) => fieldOf(m, name);
   const read = (...names: string[]) => names.every((name) => f(name) !== undefined);
   switch (m.op) {
@@ -113,7 +115,7 @@ export function messageStory(m: MessageFound): Told {
     label: 'Режим отправки', value: sendModeText(m.mode), warn: (m.mode & (128 | 32)) !== 0,
     note: [m.mode & 128 ? 'сумма в сообщении не важна' : '', m.mode & 32 ? 'аккаунт отправителя будет удалён, если баланс станет нулевым' : ''].filter(Boolean).join('; ') || undefined,
   }];
-  if (op === UNREAD_BODY) return { title: 'Сообщение с неразобранным телом', to, amount: amountOf(m), rows: mode, part: `${amountOf(m)} на ${short(m.to)}, ${UNREAD_BODY}` };
+  if (op === UNREAD_BODY) return { title: 'Сообщение с неразобранным телом', to, amount: amountOf(m), rows: mode, part: `${amountOf(m)} на ${short(m.to)}, ${UNREAD_BODY}`, mentions: [m.to] };
   const text = fieldOf(m, 'комментарий') ?? (op.startsWith('комментарий') ? quoted(op) : undefined);
   if (jetton || nft) {
     const owner = fieldOf(m, jetton ? 'destination' : 'new_owner');
@@ -126,10 +128,10 @@ export function messageStory(m: MessageFound): Told {
     if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
     rows.push({ label: 'Приложено TON', value: amountOf(m), note: 'из них уведомление владельцу и комиссии; сколько уйдёт на комиссии, в файле нет' }, ...mode);
     const what = jetton ? `${digits(fieldOf(m, 'amount'))} мин. единиц jetton` : 'NFT';
-    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, приложено ${amountOf(m)}` };
+    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, приложено ${amountOf(m)}`, mentions: [owner] };
   }
   const pool = poolCommand(m);
-  if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: `${amountOf(m)} на ${short(m.to)}: ${pool.part}` };
+  if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: `${amountOf(m)} на ${short(m.to)}: ${pool.part}`, mentions: [m.to] };
   rows.push(...mode);
   if (op && !op.startsWith('комментарий')) {
     for (const [k, v] of m.fields ?? []) if (!STANDARD_ROWS.has(k)) rows.push(isAddress(v) ? { label: k, value: '', address: v } : { label: k, value: v });
@@ -137,12 +139,13 @@ export function messageStory(m: MessageFound): Told {
   if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
   return {
     title: op ? (op.startsWith('комментарий') ? 'Перевод с комментарием' : `Команда ${op}`) : 'Перевод TON', to, amount: amountOf(m), rows,
-    part: `${amountOf(m)} на ${short(m.to)}, ${what(m)}`,
+    part: `${amountOf(m)} на ${short(m.to)}, ${what(m)}`, mentions: [m.to],
   };
 }
 
 const told = (internals: MessageFound[]) => internals.map(messageStory);
-const strip = ({ part, ...action }: Told): Action => action;
+const strip = ({ part, mentions, ...action }: Told): Action => action;
+const linksOf = (...addresses: (string | undefined)[]) => proseLinks(addresses.filter((a) => a && isAddress(a)));
 
 const kind = <K extends Found['kind']>(found: Found[], k: K) => found.find((f): f is Extract<Found, { kind: K }> => f.kind === k);
 
@@ -185,6 +188,7 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
       next: v1 ? 'Сверьте хэш для подписи с тем, что покажет ваш инструмент подписи.' : 'Одобряйте ордер, только если его действия совпадают с этим файлом.', problems: [],
     },
     plain: internals.length || change ? `${actor} ${[change ? 'сменит подписантов' : '', internals.length ? `отправит ${messagesWord(internals.length)}: ${list.join('; ')}` : ''].filter(Boolean).join(' и ')}.` : `${actor}: сообщений в ордере нет.`,
+    links: linksOf(...stories.flatMap((t) => t.mentions)),
     actions, facts, print, checks: [], term: v1 ? { expires: v1.expireAt, lastSend: v1.expireAt - V1_NEW_QUERY_CUTOFF } : undefined,
   };
 }
@@ -272,6 +276,7 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   const proved = root.isExotic && exotic?.type === 'merkle proof' ? root.refs[0] : undefined;
   return {
     verdict: { tone: 'info', title, next, problems: [] }, plain, actions, checks, facts, multisig: false,
+    links: linksOf(external?.to, ...stories.flatMap((t) => t.mentions)),
     print: proved
       ? { label: 'Доказываемый хэш', hash: proved.hash().toString('hex').toUpperCase(), copy: true, why: 'Хэш данных, которые доказывает proof: его сверяют с хэшем в блоке или состоянии сети.' }
       : {
@@ -331,14 +336,22 @@ export function bestLayout(file: Uint8Array, parsed: BocFile, root: Cell, ext?: 
   return best!;
 }
 
+// The tree hangs under one node for the whole file: selected, it shows the plain account of the file beside its bytes.
+export function underFile(layout: Layout): Pick<Layout, 'nodes' | 'roots'> {
+  const id = layout.nodes.length;
+  const file: Node = { id, parent: null, children: layout.roots, kind: 'file', open: true, label: 'Файл', b0: 0, b1: Math.max(0, ...layout.nodes.map((n) => n.b1)) };
+  return { nodes: [...layout.nodes.map((n) => (n.parent === null ? { ...n, parent: id } : n)), file], roots: [id] };
+}
+
 export function buildView(input: Uint8Array, fileName: string, ext?: Extension): ViewSet {
   const file = bocBytes(input);
   const parsed = parseFile(file);
   const root = Cell.fromBoc(Buffer.from(file))[0];
   const layout = bestLayout(file, parsed, root, ext);
   const { multisig, ...story } = genericStory(layout, parsed, root);
+  const top = underFile(layout);
   return {
-    ...layout, story, summary: story.plain, label: fileName, clock: null, problems: [], multisig,
-    select: layout.warnings[0]?.targets[0]?.node ?? (multisig ? layout.firstMessage : undefined) ?? layout.roots[1] ?? 0,
+    ...layout, ...top, story, summary: story.plain, label: fileName, clock: null, problems: [], multisig,
+    select: layout.warnings[0]?.targets[0]?.node ?? top.roots[0],
   };
 }

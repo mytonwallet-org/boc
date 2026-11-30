@@ -3,7 +3,7 @@ import { instr as tvmInstr } from '@ton/tasm/dist/runtime/instr';
 import { print as tvmPrint } from '@ton/tasm/dist/text/printer';
 import { MultisigV2Op, Op } from './ops';
 import { BocFile, FileCell, toHex } from './bocFile';
-import { OPS, bitsWord, bytesWord, cellsWord, opName, plural, refsWord, sendModeText, ton, utc } from './words';
+import { OPS, bitsWord, bytesWord, cellsWord, opName, plural, refsWord, sendModeText, shortAddress, ton, utc } from './words';
 
 export type Role =
   | { kind: 'auto'; data?: boolean } | { kind: 'v1-order' } | { kind: 'message'; mode?: number } | { kind: 'ext-message' } | { kind: 'signed-body' } | { kind: 'signature-list' }
@@ -27,14 +27,14 @@ export type Found =
   | { kind: 'signers-change'; threshold: number };
 
 export type Node = {
-  id: number; parent: number | null; children: number[]; kind: 'group' | 'field' | 'cell'; label: string; value?: string; short?: string;
-  mono?: boolean; copy?: boolean; meta?: boolean; leaf?: boolean; open?: boolean; b0: number; b1: number; cell?: number; bits?: [number, number];
+  id: number; parent: number | null; children: number[]; kind: 'file' | 'group' | 'field' | 'cell'; label: string; value?: string; short?: string;
+  mono?: boolean; copy?: boolean; address?: string; meta?: boolean; leaf?: boolean; open?: boolean; b0: number; b1: number; cell?: number; bits?: [number, number];
   note?: string; warn?: number; warnKey?: WarnKey; hash?: string; links?: { label: string; node: number }[]; linkCells?: number[]; expires?: number; raw?: boolean;
   mark?: [number, number];
 };
 
 type Field = {
-  name: string; start: number; end: number; value: string; short?: string; mono?: boolean; copy?: boolean; note?: string; expires?: number;
+  name: string; start: number; end: number; value: string; short?: string; mono?: boolean; copy?: boolean; address?: string; note?: string; expires?: number;
   raw?: boolean; warnKey?: WarnKey; section?: string;
   // What a field tells the plain view beyond its own value, kept on the field so it stays with the cell it was read from.
   facts?: [string, string][];
@@ -95,7 +95,7 @@ export class Reader {
     if (!Address.isAddress(a)) return { value: a.toString(), mono: true };
     const label = this.ctx.name(a);
     const text = a.toString();
-    return { value: text, short: label ?? `${text.slice(0, 8)}…${text.slice(-4)}`, mono: !label, copy: true };
+    return { value: text, short: label ?? shortAddress(text), mono: !label, copy: true, address: text };
   }
   // What follows bits the page could not read is data to it: a format recognised there is shown in Pro and told nowhere.
   rest(name: string, note: string, warnKey: WarnKey = 'raw'): void {
@@ -789,7 +789,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
       }
       if (f.raw) rawBytes += Math.ceil((f.end - f.start) / 8);
       add(into, {
-        kind: 'field', leaf: true, label: f.name, value: f.value, short: f.short, mono: f.mono, copy: f.copy, note: f.note, expires: f.expires, raw: f.raw,
+        kind: 'field', leaf: true, label: f.name, value: f.value, short: f.short, mono: f.mono, copy: f.copy, address: f.address, note: f.note, expires: f.expires, raw: f.raw,
         warnKey: f.warnKey, b0: base + f.start, b1: base + f.end, cell: info.index, bits: [f.start, f.end - 1],
       });
     });
