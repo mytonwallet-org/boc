@@ -78,7 +78,9 @@ export function parseFile(file: Uint8Array): BocFile {
   if (drawn.map(toHex).join('') !== toHex(file)) throw new Error('parsed parts do not add up to the file');
   if (crcOk === false) return parsed;
 
+  // A cell many parents share is attached once: walking every path would take 2^depth steps on a crafted file.
   const attach = (cell: Cell, i: number) => {
+    if (cells[i].cell) return;
     cells[i].cell = cell;
     cell.refs.forEach((ref, r) => attach(ref, cells[i].refIndexes[r]));
   };

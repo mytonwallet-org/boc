@@ -656,6 +656,7 @@ export type Layout = {
   marks: [number, number, string][]; size: string; hex: string; rawBytes: number; firstMessage?: number; found: Found[]; rootTitle: string;
 };
 
+const MAX_FOUND = 1024;
 const address4 = (byte: number) => byte.toString(16).toUpperCase().padStart(4, '0');
 
 export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, name: Namer, ext?: Extension): Layout {
@@ -693,7 +694,8 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     const dataEnd = base + info.data.length * 8;
     const again = seen.get(info.index);
     if (again) {
-      ctx.found.push(...(foundIn.get(info.index) ?? []));
+      // Each repeat replays what the cell holds, so a crafted file of shared cells is capped instead of doubling at every level.
+      if (ctx.found.length < MAX_FOUND) ctx.found.push(...(foundIn.get(info.index) ?? []).slice(0, MAX_FOUND - ctx.found.length));
       const node = add(parent, {
         kind: 'cell', label: `Ячейка ${info.index} · повтор`, value: 'та же ячейка, что выше', short: 'та же, что выше',
         b0: again.b0, b1: again.b1, cell: info.index, note: 'Одинаковые ячейки файл хранит один раз, а ссылаются на неё все родители.',

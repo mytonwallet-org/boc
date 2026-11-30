@@ -164,6 +164,17 @@ describe('orders of the public multisig contracts', () => {
   });
 });
 
+describe('crafted files', () => {
+  it('a chain of cells that each point twice to the next opens at once instead of walking 2^depth paths', () => {
+    let cell = transfer;
+    for (let i = 0; i < 60; i++) cell = beginCell().storeRef(cell).storeRef(cell).endCell();
+    const started = Date.now();
+    const v = view(cell);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(v.found.length).toBeLessThanOrEqual(1024);
+  });
+});
+
 describe('the published page', () => {
   const html = buildPage();
   it('forbids itself every network request', () => {
