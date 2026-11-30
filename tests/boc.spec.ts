@@ -333,6 +333,17 @@ describe('crafted files', () => {
     expect(Date.now() - started).toBeLessThan(3000);
     expect(v.found.length).toBeLessThanOrEqual(1024);
   });
+
+  it('a dictionary whose forks each point twice to one cell is cut short in plain view, and says so, instead of being read once per key', () => {
+    const code = Cell.fromBoc(Buffer.from(fixture('multisig-v1-code.json')))[0];
+    let node = beginCell().endCell();
+    for (let i = 0; i < 19; i++) node = beginCell().storeUint(0, 2).storeRef(node).storeRef(node).endCell();
+    const started = Date.now();
+    const v = view(beginCell().storeBits(code.bits).storeRef(node).endCell());
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(v.nodes.some((n) => /DICTPUSHCONST 19/.test(n.label))).toBe(true);
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/обычный режим мог показать не всё/) });
+  });
 });
 
 describe('the published page', () => {

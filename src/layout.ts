@@ -683,6 +683,8 @@ export type Layout = {
   marks: [number, number, string][]; size: string; hex: string; rawBytes: number; firstMessage?: number; found: Found[]; rootTitle: string;
   // The warnings that follow from what the file itself does, apart from those of formats recognised inside payload data.
   told: WarnKey[];
+  // The plain view stopped following references: the file has more paths through shared cells than it is worth walking.
+  cut: boolean;
 };
 
 const MAX_FOUND = 1024;
@@ -782,12 +784,19 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
   // from the first reading. The memo keeps a crafted file of shared cells from being walked once per path.
   type Told = { found: Found[]; warns: Set<WarnKey>; body?: Pick<Extract<Found, { kind: 'message' }>, 'op' | 'fields'> };
   const told = new Map<string, Told>();
+  // A role can carry the path that led to it, as the key prefix of a dictionary does, so the memo alone does not bound the work.
+  let budget = parsed.cells.length * 8 + 1024;
+  let cut = false;
   const roleKey = (role: Role) => JSON.stringify(role, (k, v) => (k === 'message' ? undefined : typeof v === 'bigint' ? String(v) : v));
   function tell(info: FileCell, role: Role): Told {
     const key = `${info.index}|${roleKey(role)}`;
     const hit = told.get(key);
     if (hit) return hit;
     const out: Told = { found: [], warns: new Set() };
+    if (budget-- <= 0) {
+      cut = true;
+      return out;
+    }
     told.set(key, out);
     // Data the recipient reads by rules of its own: what looks like a message or a command inside it is shown in Pro and told nowhere.
     if (role.kind === 'raw' || (role.kind === 'auto' && role.data)) {
@@ -857,5 +866,6 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     found: ctx.found,
     rootTitle,
     told: [...toldWarns],
+    cut,
   };
 }
