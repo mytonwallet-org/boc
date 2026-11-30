@@ -64,17 +64,17 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
     }
     case 'sudo.upgrade': {
       const afterHash = f('after_upgrade_hash');
+      // The cell an upgrade runs is often a short wrapper that passes its arguments to code in a reference: sources compile to that inner code.
+      const inner = (m.fields ?? []).filter(([k]) => k === 'after_upgrade_ref').map(([, v]) => v);
       const raised = (f('data, code, after_upgrade') ?? '').replace(/^подняты: /, '').split(', ');
       const [data, code, after] = ['data', 'code', 'after_upgrade'].map((k) => raised.includes(k));
       const rows: Row[] = [
         { label: 'Код', value: code ? 'заменяется' : 'не меняется', warn: code },
         { label: 'Данные', value: data ? 'заменяются целиком' : 'не меняются', warn: data },
         after
-          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: 'что делает этот код, страница не знает: сверьте его хэш с исходниками' }
+          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: `что делает этот код, страница не знает: сверьте с исходниками ${inner.length ? 'хэш кода по ссылке' : 'его хэш'}` }
           : { label: 'Затем выполнит', value: 'ничего' },
       ];
-      // The cell an upgrade runs is often a short wrapper that passes its arguments to code in a reference: sources compile to that inner code.
-      const inner = (m.fields ?? []).filter(([k]) => k === 'after_upgrade_ref').map(([, v]) => v);
       if (after && afterHash) rows.push({ label: inner.length ? 'Хэш ячейки с кодом' : 'Хэш кода', value: '', hash: afterHash, note: inner.length ? 'в ней параметры и переход к коду по ссылке' : undefined });
       for (const h of inner) rows.push({ label: 'Хэш кода по ссылке', value: '', hash: h, note: 'с исходниками сверяют его' });
       const what = [code ? 'заменит код' : '', data ? 'заменит данные' : '', after ? 'выполнит код из сообщения' : ''].filter(Boolean);

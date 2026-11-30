@@ -8,6 +8,8 @@ color-scheme:light;
 --row:24px;--step:16px;
 }
 html,body{height:100%}
+html{scrollbar-color:var(--hover-band) transparent}
+::selection{background:var(--sel)}
 body{margin:0;background:var(--bg);color:var(--fg);font:400 13px/20px var(--sans)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 :focus-visible{outline:2px solid var(--sel-edge);outline-offset:1px}
