@@ -24,13 +24,13 @@
 </header>
 <section class="intro" id="intro">
 <h1>Разбор BOC</h1>
-<p>Перетащите сюда любой файл <span class="mono">.boc</span>, <label class="lnk">откройте его<input type="file" class="pick" multiple></label> или вставьте его запись в base64 или hex сочетанием Ctrl+V или ⌘V. Страница покажет, что в нём: сообщения, кошельки, jetton и NFT, ордера мультиподписи, код контракта. По каждому значению видно, из каких битов файла оно взято.</p>
-<p class="error" id="error" hidden></p>
+<p>Перетащите сюда любой файл <span class="mono">.boc</span> или вставьте его запись, base64 или hex, сочетанием Ctrl+V или ⌘V. Страница покажет, что в нём: сообщения, кошельки, jetton и NFT, ордера мультиподписи, код контракта. По каждому значению видно, из каких битов файла оно взято.</p>
 <p class="muted">Файлы читаются в этом окне и никуда не отправляются: страница ничего не загружает из сети и ничего туда не пишет.</p>
 <p class="cta"><label class="open big"><input type="file" class="pick" multiple>Открыть файлы…</label></p>
 <h2>Как перепроверить</h2>
 <p>Страницу можно собрать самому из исходников <span class="mono">github.com/mytonwallet-org/boc</span>: <span class="mono">npm ci &amp;&amp; npm run build</span> соберёт <span class="mono">dist/index.html</span> и напечатает его sha256. Сохранённую страницу можно открыть с диска без сети.</p>
 </section>
+<section class="fail"><p class="error" id="error"></p></section>
 <section class="top"><ul class="warns" id="warnings"></ul></section>
 <div class="main">
 <section class="pane tree" aria-label="Структура файла">

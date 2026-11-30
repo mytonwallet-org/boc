@@ -110,12 +110,14 @@ export function start(api) {
     return `${hex4(first)}${last > first ? `–${hex4(last)}` : ''} · ${count}\u00a0${plural(count, 'байт', 'байта', 'байт')}`;
   };
 
-  const infoIcon = '<svg class="in-ic" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5"></circle><path d="M6 5.2V8.6"></path><circle class="dot" cx="6" cy="3.5" r=".7"></circle></svg>';
-  const toneIcon = (tone) => (tone === 'ok' ? okIcon : tone === 'draft' ? draftIcon : tone === 'info' ? infoIcon : warnIcon);
+  const failIcon = '<svg class="fa" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5"></circle><path d="M4 4l4 4M8 4 4 8"></path></svg>';
+  // A file that only informs carries no mark: a mark is kept for what asks for attention.
+  const toneIcon = (tone) => (tone === 'ok' ? okIcon : tone === 'draft' ? draftIcon : tone === 'info' ? '' : warnIcon);
   function renderTop() {
     el('size').textContent = set.size;
     const call = set.story.verdict;
-    el('status').innerHTML = `${toneIcon(call.tone)}<span>${esc(call.title)}</span>`;
+    const flagged = call.tone === 'warn' ? 0 : set.warnings.length;
+    el('status').innerHTML = `${toneIcon(call.tone)}<span>${esc(call.title)}</span>${flagged ? `<span class="wc" title="Предупреждения в файле">${warnIcon}${flagged}</span>` : ''}`;
     const head = call.tone === 'warn' || call.tone === 'draft'
       ? `<li class="vh">${toneIcon(call.tone)}<div><strong>${esc(call.title)}</strong>${set.warnings.filter((w) => w.key === 'problem').map((w) => `<div>${esc(w.text)}</div>`).join('')}</div></li>`
       : '';
@@ -124,13 +126,14 @@ export function start(api) {
 
   // Groups are spaced by margin, not by characters, so a hand selection copies the value intact.
   const groups = (text, size) => text.match(new RegExp(`.{1,${size}}`, 'g')).map((part) => `<span class="g4">${esc(part)}</span>`).join('<wbr>');
+  const halves = (address) => { const cut = Math.ceil(address.length / 2); return [esc(address.slice(0, cut)), esc(address.slice(cut))]; };
   const copyButton = (value, what) => `<button type="button" class="cpi" data-copy="${esc(value)}" aria-label="Скопировать ${esc(what)}" title="Скопировать">${copyIcon}</button>`;
   function summary() {
     const story = set.story;
     const call = story.verdict;
     const mark = (item) => (item.warn ? warnIcon : item.ok ? okIcon : '');
     const value = (row) => `<span class="kv-v${row.warn ? ' warn' : ''}"><span class="kv-t">${row.warn ? warnIcon : ''}${esc(row.value)}</span>`
-      + (row.address ? `<span class="addr"><span class="mono">${esc(row.address)}</span>${copyButton(row.address, 'адрес')}${explorerLink(row.address, 'cpi', true)}</span>` : '')
+      + (row.address ? `<span class="addr"><span class="mono"><span class="nb">${halves(row.address)[0]}</span><wbr><span class="nb">${halves(row.address)[1]}</span></span>${copyButton(row.address, 'адрес')}${explorerLink(row.address, 'cpi', true)}</span>` : '')
       + (row.hash ? `<span class="addr"><span class="mono">${groups(row.hash, 4)}</span>${copyButton(row.hash, 'хэш')}</span>` : '')
       + (row.note ? `<span class="note">${esc(row.note)}</span>` : '') + '</span>';
     const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
@@ -165,8 +168,7 @@ export function start(api) {
       const text = node.kind === 'file' ? set.story.verdict.title : node.short || node.value || '';
       const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}"><span class="rt">${node.address ? esc(text).replace('···', '<i class="dd">···</i>') : esc(text)}</span>${node.address ? explorerLink(node.address, 'xl', false) : ''}</span>`;
       return `<div class="${classes}" role="treeitem" id="row-${node.id}" data-id="${node.id}" aria-selected="${node === row}"${kids ? ` aria-expanded="${isOpen}"` : ''} style="--d: ${depth}">`
-        + `<span class="gt">${node.warn !== undefined ? warnIcon : ''}</span>`
-        + `<span class="rl"${guides ? ` style="background: ${guides}"` : ''}>${toggle}<span class="nm${node.mono ? ' mono' : ''}">${esc(node.label)}</span>${inside ? `<span class="cnt">${warnIcon}${inside}</span>` : ''}</span>${value}</div>`;
+        + `<span class="rl"${guides ? ` style="background: ${guides}"` : ''}>${toggle}<span class="nm${node.mono ? ' mono' : ''}">${esc(node.label)}</span>${inside ? `<span class="cnt">${warnIcon}${inside}</span>` : node.warn !== undefined ? `<span class="cnt">${warnIcon}</span>` : ''}</span>${value}</div>`;
     }).join('');
   }
 
@@ -248,7 +250,7 @@ export function start(api) {
     if (node.hex) rows.push(`<dt>Код</dt><dd class="mono">${esc(node.hex)}</dd>`);
     if (node.was) rows.push(`<dt>В исходнике</dt><dd class="mono">${esc(node.was)}</dd>`);
     if (node.hash && parentOf(node) && parentOf(node).kind === 'file' && set.story.print && set.multisig) rows.push(`<dt>${esc(set.story.print.label)}</dt><dd><span class="mono">${set.story.print.hash.slice(0, 12)}…${set.story.print.hash.slice(-12)}</span></dd>`);
-    if (node.hash) rows.push(`<dt>Хэш ячейки</dt><dd><span class="mono" title="${node.hash}">${node.hash.slice(0, 12)}…${node.hash.slice(-12)}</span> <button type="button" class="cp" data-copy="${node.hash}">Скопировать</button></dd>`);
+    if (node.hash) rows.push(`<dt>Хэш ячейки</dt><dd><span class="mono" title="${node.hash}">${node.hash.slice(0, 12)}…${node.hash.slice(-12)}</span> ${copyButton(node.hash, 'хэш ячейки')}</dd>`);
     if (node.links) rows.push(`<dt>Куда</dt><dd>${node.links.map((link) => `<button type="button" class="lk in" data-go="${link.node}">${esc(link.label)}</button>`).join('')}</dd>`);
     if (node.leaf && !aligned(node)) {
       const near = ownersOf(Math.floor(node.b0 / 8) * 8, Math.ceil(node.b1 / 8) * 8).filter((leaf) => leaf !== node);
@@ -257,7 +259,7 @@ export function start(api) {
     el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button>`
       + `${trail ? `<div class="crumb">${trail}</div>` : ''}`
       + `<h2${node.mono && node.kind === 'op' ? ' class="mono"' : ''}>${esc(node.label)}</h2>`
-      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${node.address ? `${esc(value.slice(0, -4))}<span class="nb">${esc(value.slice(-4))}${explorerLink(node.address, 'xl', true)}</span>` : esc(value)}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
+      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${node.address ? `<span class="nb">${halves(value)[0]}</span><wbr><span class="nb">${halves(value)[1]}${copyButton(node.value, 'адрес')}${explorerLink(node.address, 'xl', true)}</span>` : esc(value)}</span>${node.copy && !node.address ? copyButton(node.value, 'значение') : ''}</div>` : '')
       + (node.warn !== undefined ? `<div class="dw">${warnIcon}<span>${esc(node.raw ? 'Страница не знает формат этих данных' : set.warnings[node.warn].text)}</span></div>` : '')
       + (node.note && node.warn === undefined ? `<p class="dn">${esc(node.note)}</p>` : '')
       + `<dl class="loc">${rows.join('')}</dl>`
@@ -493,8 +495,8 @@ export function start(api) {
     el('fcount').textContent = files.length || '';
     el('rail').innerHTML = files.map((f, i) => {
       // A file is marked only when its mark says something: a verdict, or a warning inside it.
-      const tone = !f.view || f.view.warnings.length ? 'warn' : f.view.story.verdict.tone;
-      return `<div class="fi${f === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${f === current}"><span class="fm">${tone === 'info' ? '' : toneIcon(tone)}</span><span class="fn mono">${esc(f.name)}</span></button>`
+      const tone = f.view && (f.view.warnings.length ? 'warn' : f.view.story.verdict.tone);
+      return `<div class="fi${f === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${f === current}"><span class="fm">${tone ? toneIcon(tone) : failIcon}</span><span class="fn mono">${esc(f.name)}</span></button>`
         + `<button type="button" class="fx" data-close="${i}" aria-label="Убрать ${esc(f.name)} из списка" title="Убрать из списка">${closeIcon}</button></div>`;
     }).join('');
     // On a phone the list is one scrolling row: the open file stays in sight.
@@ -507,16 +509,16 @@ export function start(api) {
   let planError = '';
   // A refusal written by this page is already Russian; anything else came from a library and is shown under a plain heading.
   const failure = (f) => (/^[А-Яа-яЁё]/.test(f.error)
-    ? `${warnIcon}<span>${esc(f.name)}: ${esc(f.error)}</span>`
-    : `${warnIcon}<span>${esc(f.name)}: файл повреждён, страница не смогла разобрать BOC</span><span class="orig mono">${esc(f.error)}</span>`);
+    ? `${failIcon}<span>${esc(f.error.charAt(0).toUpperCase() + f.error.slice(1))}</span>`
+    : `${failIcon}<span>Файл повреждён, страница не смогла разобрать BOC</span><span class="orig mono">${esc(f.error)}</span>`);
   function refresh() {
     renderRail();
     if (planError) el('plan').innerHTML = `${warnIcon} <span>${esc(planError)}</span>`;
     const f = current;
     const fname = el('fname');
-    fname.textContent = f && f.view ? f.name : '';
+    fname.textContent = f ? f.name : '';
     fname.classList.toggle('mono', Boolean(f && !f.pasted));
-    el('error').hidden = !f || Boolean(f.view);
+    el('app').classList.toggle('failed', Boolean(f && !f.view));
     if (f && f.view) {
       if (shown !== f.view) show(f.view);
       shown = f.view;
@@ -524,7 +526,10 @@ export function start(api) {
     }
     shown = null;
     clear();
-    if (f) el('error').innerHTML = failure(f);
+    if (!f) return;
+    el('error').innerHTML = failure(f);
+    el('status').innerHTML = `${failIcon}<span>Файл не разобран</span>`;
+    el('size').textContent = `${f.bytes.length}\u00a0${plural(f.bytes.length, 'байт', 'байта', 'байт')}`;
   }
   const looksLikePlan = (name, bytes) => Boolean(api.readPlan) && (/\.json$/i.test(name) || new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^﻿/, '').trimStart().startsWith('{'));
   async function take(list) {
