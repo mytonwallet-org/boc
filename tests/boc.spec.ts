@@ -1,0 +1,176 @@
+import { Address, beginCell, Cell, comment, Dictionary, convertToMerkleProof, external, internal, storeMessage, storeMessageRelaxed, toNano } from '@ton/core';
+import * as fs from 'fs';
+import * as path from 'path';
+import { buildPage } from '../scripts/build';
+import { buildView } from '../src/story';
+import { ton } from '../src/words';
+
+const POOL = new Address(0, Buffer.alloc(32, 0x11));
+const OWNER = new Address(0, Buffer.alloc(32, 0x22));
+
+const view = (cell: Cell, name = 'file.boc') => buildView(new Uint8Array(cell.toBoc()), name);
+const cellTitles = (v: ReturnType<typeof buildView>) => v.nodes.filter((n) => n.kind === 'cell').map((n) => n.label.split(' · ')[1]);
+const field = (v: ReturnType<typeof buildView>, label: string) => v.nodes.find((n) => n.leaf && n.label === label)?.value;
+
+const jettonTransfer = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).storeCoins(1_000_000n).storeAddress(OWNER).storeAddress(POOL)
+  .storeBit(0).storeCoins(toNano('0.01')).storeBit(0).storeUint(0, 32).storeStringTail('hi').endCell();
+const transfer = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body: jettonTransfer }))).endCell();
+
+function walletV4(seqno: number, messages: Cell[]) {
+  const b = beginCell().storeBuffer(Buffer.alloc(64, 1)).storeUint(698983191, 32).storeUint(1800000000, 32).storeUint(seqno, 32).storeUint(0, 8);
+  messages.forEach((m) => b.storeUint(3, 8).storeRef(m));
+  return beginCell().store(storeMessage(external({ to: OWNER, body: b.endCell() }))).endCell();
+}
+
+function walletV5(messages: Cell[]) {
+  const list = messages.reduce((prev, m) => beginCell().storeRef(prev).storeUint(0x0ec3c86d, 32).storeUint(3, 8).storeRef(m).endCell(), Cell.EMPTY);
+  const body = beginCell().storeUint(0x7369676e, 32).storeUint(2147483409, 32).storeUint(1800000000, 32).storeUint(5, 32)
+    .storeMaybeRef(list).storeBit(0).storeBuffer(Buffer.alloc(64, 2)).endCell();
+  return beginCell().store(storeMessage(external({ to: OWNER, body }))).endCell();
+}
+
+const fixture = (name: string) => new Uint8Array(Buffer.from(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')).hex, 'hex'));
+
+describe('the page reads any bag of cells', () => {
+  it('an internal message with a jetton transfer, every bit named', () => {
+    const v = view(transfer);
+    expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([false, 0, 'Внутреннее сообщение', 'info']);
+    expect(cellTitles(v)).toEqual(['сообщение', 'команда']);
+    expect([field(v, 'op'), field(v, 'amount'), field(v, 'destination')]).toEqual(['jetton transfer', '1000000', OWNER.toString()]);
+    expect(v.story.plain).toBe(`Перевод ${ton(toNano('0.05'))} на ${POOL.toString().slice(0, 6)}…${POOL.toString().slice(-6)}, команда jetton transfer.`);
+  });
+
+  it('a text comment reads as the text', () => {
+    const v = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: comment('Привет, это перевод') }))).endCell());
+    expect([v.rawBytes, field(v, 'комментарий')]).toEqual([0, 'Привет, это перевод']);
+    expect(v.story.facts).toContainEqual({ label: 'Комментарий', value: 'Привет, это перевод' });
+  });
+
+  it('a wallet v4 external message names the wallet, its seqno and each message it sends', () => {
+    const v = view(walletV4(12, [transfer, transfer]));
+    expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Внешнее сообщение кошельку v4']);
+    expect(v.story.facts).toContainEqual({ label: 'seqno', value: '12' });
+    expect(v.story.actions.map((a) => [a.title, a.amount])).toEqual([['Перевод jetton', ton(toNano('0.05'))], ['Перевод jetton', ton(toNano('0.05'))]]);
+    expect(v.story.verdict.next).toMatch(/отправить это сообщение в сеть может любой/);
+  });
+
+  it('a message sent with mode 128 shows the whole balance leaving, not the amount written in it', () => {
+    const b = beginCell().storeBuffer(Buffer.alloc(64, 1)).storeUint(698983191, 32).storeUint(1800000000, 32).storeUint(1, 32).storeUint(0, 8)
+      .storeUint(160, 8).storeRef(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: 0n }))).endCell()).endCell();
+    const v = view(beginCell().store(storeMessage(external({ to: OWNER, body: b }))).endCell());
+    expect(v.story.actions[0].amount).toBe('весь баланс');
+    expect(v.story.actions[0].rows[0]).toMatchObject({ label: 'Режим отправки', value: '160', warn: true });
+    expect(v.story.plain).toMatch(/весь баланс на /);
+  });
+
+  it('a jetton transfer names who really receives the jettons, not only the jetton wallet', () => {
+    const v = view(walletV4(1, [transfer]));
+    const rows = v.story.actions[0].rows;
+    expect([v.story.actions[0].title, v.story.actions[0].to.label]).toEqual(['Перевод jetton', 'Jetton-кошелёк отправителя']);
+    expect(rows.find((r) => r.label === 'Новый владелец')?.address).toBe(OWNER.toString());
+    expect(rows.find((r) => r.label === 'Jetton')?.value).toBe('1000000 мин. единиц');
+    expect(rows.find((r) => r.label === 'Комментарий')?.value).toBe('hi');
+  });
+
+  it('a wallet v5 external message follows its list of actions', () => {
+    const v = view(walletV5([transfer]));
+    expect([v.rawBytes, v.story.verdict.title, v.story.actions.length]).toEqual([0, 'Внешнее сообщение кошельку v5', 1]);
+    expect(cellTitles(v)).toEqual(['внешнее сообщение', 'действие', 'конец списка', 'сообщение', 'команда']);
+  });
+
+  it.each(['multisig-v1-code.json', 'multisig-v2-code.json', 'multisig-v2-order-code.json'])(
+    'contract code %s reads as TVM instructions down to the methods, with nothing left over', (name) => {
+      const v = buildView(fixture(name), name);
+      expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Код контракта']);
+      expect(cellTitles(v)).toContain('recv_internal');
+      expect(v.nodes.some((n) => n.leaf && n.label === 'SETCP 0')).toBe(true);
+    });
+
+  it('a merkle proof is shown as the special cell it is, with what it proves inside', () => {
+    const v = view(convertToMerkleProof(transfer));
+    expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Merkle proof']);
+    expect(cellTitles(v)).toEqual(['merkle proof', 'сообщение', 'команда']);
+  });
+
+  it('a file with two roots shows both', () => {
+    const file = Buffer.from('b5ee9c72010102020005000100021200 00'.replace(/ /g, ''), 'hex');
+    const v = buildView(new Uint8Array(file), 'two.boc');
+    expect([v.story.verdict.title, v.roots.length]).toEqual(['Файл с 2 корнями', 3]);
+    expect(v.nodes.filter((n) => n.kind === 'cell' && n.parent === null).map((n) => n.label)).toEqual(['Ячейка 0 · не разобрано', 'Ячейка 1 · пустая ячейка']);
+  });
+
+  it('base64 and hex text read the same as the binary file, and anything else is refused in Russian', () => {
+    const binary = view(walletV4(3, [transfer]));
+    const asText = (text: string) => buildView(new TextEncoder().encode(`\n${text}\n`), 'pasted');
+    expect(asText(walletV4(3, [transfer]).toBoc().toString('base64')).hex).toBe(binary.hex);
+    expect(asText(walletV4(3, [transfer]).toBoc().toString('hex')).hex).toBe(binary.hex);
+    expect(() => asText('hello')).toThrow(/^это не BOC/);
+  });
+
+  it('bytes it cannot place are counted and flagged instead of being guessed', () => {
+    const v = view(beginCell().storeUint(0xdeadbeef, 32).storeUint(1, 17).endCell());
+    expect([v.rawBytes, v.story.verdict.title]).toEqual([7, 'Набор ячеек']);
+    expect(v.warnings.map((w) => w.key)).toEqual(['raw']);
+    expect(v.story.checks).toContainEqual({ warn: true, text: 'не прочитано 7 байт' });
+  });
+});
+
+const SET_ROLES = 0x5e517f36;
+const setRoles = beginCell().storeUint(SET_ROLES, 32).storeUint(1, 64).storeBit(1).storeAddress(OWNER).storeBit(0).storeBit(0).storeBit(0).endCell();
+const roleMessage = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: setRoles }))).endCell();
+const v1Order = beginCell().storeUint(1800000000n * 2n ** 32n + 5n, 64).storeUint(3, 8).storeRef(roleMessage).endCell();
+const signingHash = (walletId: number) => beginCell().storeUint(walletId, 32).storeSlice(v1Order.beginParse()).endCell().hash().toString('hex').toUpperCase();
+
+describe('orders of the public multisig contracts', () => {
+  it('a multisig v1 order names what it sends and the hash its owners sign, with every bit read', () => {
+    const v = view(v1Order);
+    expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([true, 0, 'Ордер мультиподписи v1', 'info']);
+    expect(v.story.print).toMatchObject({ label: 'Хэш для подписи', hash: signingHash(0), copy: true });
+    expect(v.story.term).toEqual({ expires: 1800000000, lastSend: 1800000000 - 3600 });
+    expect(v.story.actions[0].title).toBe('Команда set_roles');
+    expect(v.story.actions[0].rows).toContainEqual({ label: 'governor', value: '', address: OWNER.toString() });
+    expect(v.story.actions[0].rows).toContainEqual({ label: 'halter', value: 'не меняется' });
+  });
+
+  it('a signed external message to a multisig v1 lists who signed and hashes for its own wallet_id', () => {
+    const list = beginCell().storeBuffer(Buffer.alloc(64, 3)).storeUint(2, 8).storeBit(0).endCell();
+    const body = beginCell().storeBuffer(Buffer.alloc(64, 4)).storeUint(1, 8).storeMaybeRef(list).storeUint(7, 32).storeSlice(v1Order.beginParse()).endCell();
+    const v = view(beginCell().store(storeMessage(external({ to: OWNER, body }))).endCell());
+    expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Подписанный ордер мультиподписи v1']);
+    expect(v.story.print?.hash).toBe(signingHash(7));
+    expect(v.story.facts).toContainEqual({ label: 'Подписи', value: 'владельцы № 2' });
+  });
+
+  it('the actions of a multisig v2 order read from the bare dictionary, and a signer change is called out', () => {
+    const actions = Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Cell());
+    actions.set(0, beginCell().storeUint(0xf1381e5b, 32).storeUint(1, 8).storeRef(roleMessage).endCell());
+    const signers = Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Address());
+    signers.set(0, OWNER);
+    actions.set(1, beginCell().storeUint(0x1d0cfbd3, 32).storeUint(1, 8).storeRef(beginCell().storeDictDirect(signers).endCell()).storeBit(0).endCell());
+    const cell = beginCell().storeDictDirect(actions).endCell();
+    const v = view(cell);
+    expect([v.multisig, v.rawBytes, v.story.verdict.title]).toEqual([true, 0, 'Действия ордера мультиподписи v2']);
+    expect(v.story.print).toMatchObject({ label: 'Хэш действий', hash: cell.hash().toString('hex').toUpperCase() });
+    expect(v.story.actions.map((a) => a.title)).toEqual(['Мультиподпись сменит своих подписантов', 'Команда set_roles']);
+  });
+
+  it('a new_order message of multisig v2 carries its actions and expiry', () => {
+    const actions = Dictionary.empty(Dictionary.Keys.Uint(8), Dictionary.Values.Cell());
+    actions.set(0, beginCell().storeUint(0xf1381e5b, 32).storeUint(1, 8).storeRef(roleMessage).endCell());
+    const dict = beginCell().storeDictDirect(actions).endCell();
+    const body = beginCell().storeUint(0xf718510f, 32).storeUint(0, 64).storeUint(9, 256).storeBit(1).storeUint(0, 8).storeUint(1800000000, 48).storeRef(dict).endCell();
+    const v = view(body);
+    expect([v.rawBytes, v.story.verdict.title, v.story.print?.hash]).toEqual([0, 'Действия ордера мультиподписи v2', dict.hash().toString('hex').toUpperCase()]);
+  });
+});
+
+describe('the published page', () => {
+  const html = buildPage();
+  it('forbids itself every network request', () => {
+    expect(html).toContain(`content="default-src 'none';`);
+    expect(html).not.toMatch(/<(link|img|iframe)\b[^>]*\b(href|src)="https?:/i);
+  });
+  it('builds byte for byte the same twice', () => {
+    expect(buildPage()).toBe(html);
+  });
+});

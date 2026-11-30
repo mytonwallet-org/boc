@@ -1,0 +1,555 @@
+export function start(api) {
+  const el = (id) => document.getElementById(id);
+  const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const hex4 = (byte) => `0x${byte.toString(16).toUpperCase().padStart(4, '0')}`;
+  const plural = (n, one, few, many) => {
+    const d = n % 10;
+    const h = n % 100;
+    if (d === 1 && h !== 11) return one;
+    if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return few;
+    return many;
+  };
+  const warnIcon = '<svg class="wi" aria-hidden="true" viewBox="0 0 11 10"><path d="M5.5 0 11 10H0z"></path></svg>';
+  const chevron = '<svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5"></path></svg>';
+  const narrow = window.matchMedia('(max-width: 900px)');
+
+  const fmt = (t) => new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const leftWord = (ms) => {
+    const days = Math.floor(ms / 86400000);
+    const hours = Math.floor(ms / 3600000);
+    return days ? `${days} ${plural(days, 'день', 'дня', 'дней')}` : hours ? `${hours} ${plural(hours, 'час', 'часа', 'часов')}` : 'меньше часа';
+  };
+  // The deadline is judged by this computer's clock at the moment the file is opened, as a signer would see it.
+  function prepare(data) {
+    const term = data.story.term;
+    if (!term || data.prepared) return data;
+    data.prepared = true;
+    const node = data.nodes.find((n) => n.expires);
+    if (term.lastSend * 1000 > Date.now() || !node) return data;
+    if (term.expires * 1000 > Date.now()) {
+      data.late = true;
+      data.warnings.unshift({ key: 'late', text: `Новый запрос мультиподпись не принимает с ${fmt(term.lastSend)}`, targets: [{ node: node.id, label: 'срок' }] });
+      data.nodes.forEach((n) => { if (n.warn !== undefined) n.warn += 1; });
+      if (data.story.verdict.tone === 'ok') {
+        data.story.verdict = { tone: 'warn', title: 'Отправлять поздно', next: 'Новый запрос мультиподпись уже не примет. Дособрать подписи можно только для ордера, который уже ждёт их в сети, и только до истечения срока.', problems: [] };
+        if (data.story.print) data.story.print = { ...data.story.print, copy: false };
+      }
+      return data;
+    }
+    data.expired = true;
+    data.nodes.forEach((n) => { if (n.warn !== undefined) n.warn += 1; });
+    node.warn = 0;
+    data.warnings.unshift({ key: 'expired', text: `Срок ордера истёк ${fmt(term.expires)}, исполнить его уже нельзя`, targets: [{ node: node.id, label: 'срок' }] });
+    data.story.verdict = { tone: 'warn', title: 'Срок ордера истёк', next: 'Если действие ещё нужно, попросите автора собрать новый ордер.', problems: [] };
+    if (data.story.print) data.story.print = { ...data.story.print, copy: false };
+    data.marks.push([node.b0, node.b1, 'x']);
+    data.select = node.id;
+    return data;
+  }
+
+  let set;
+  let nodes;
+  let leaves;
+  let nibbles = [];
+  let selected;
+  let open;
+  let showMeta = false;
+  let hoverTimer = 0;
+  let mode = 'std';
+  const okIcon = '<svg class="ok" aria-hidden="true" viewBox="0 0 12 10"><path d="M1 5.2 4.3 8.5 11 1.5"></path></svg>';
+  const draftIcon = '<svg class="dr" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.6"></circle></svg>';
+  const copyIcon = '<svg aria-hidden="true" viewBox="0 0 14 14"><rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.2"></rect><path d="M9.5 2.5V2a.9.9 0 0 0-.9-.9H2.9A.9.9 0 0 0 2 2v5.6c0 .5.4.9.9.9h.6"></path></svg>';
+
+  const hidden = (node) => node.meta && !showMeta;
+  const parentOf = (node) => (node.parent === null ? null : nodes[node.parent]);
+  function path(node) {
+    const out = [];
+    for (let at = node; at; at = parentOf(at)) out.unshift(at);
+    return out;
+  }
+  function visible() {
+    const out = [];
+    (function walk(ids) {
+      ids.forEach((id) => {
+        const node = nodes[id];
+        if (hidden(node)) return;
+        out.push(node);
+        if (open.has(id)) walk(node.children);
+      });
+    })(set.roots);
+    return out;
+  }
+  function rowOf(node) {
+    const list = visible();
+    for (let at = node; at; at = parentOf(at)) if (list.includes(at)) return at;
+    return list[0];
+  }
+  function warningsInside(node) {
+    const found = new Set();
+    (function walk(ids) {
+      ids.forEach((id) => {
+        if (nodes[id].warn !== undefined) found.add(nodes[id].warn);
+        walk(nodes[id].children);
+      });
+    })(node.children);
+    return found.size;
+  }
+  const ownersOf = (from, to) => leaves.filter((leaf) => leaf.b0 < to && from < leaf.b1);
+  const aligned = (node) => node.b0 % 8 === 0 && node.b1 % 8 === 0;
+  const span = (node) => {
+    const first = Math.floor(node.b0 / 8);
+    const last = Math.ceil(node.b1 / 8) - 1;
+    const count = last - first + 1;
+    return `${hex4(first)}${last > first ? `–${hex4(last)}` : ''} · ${count} ${plural(count, 'байт', 'байта', 'байт')}`;
+  };
+
+  const infoIcon = '<svg class="in-ic" aria-hidden="true" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"></rect></svg>';
+  const toneIcon = (tone) => (tone === 'ok' ? okIcon : tone === 'draft' ? draftIcon : tone === 'info' ? infoIcon : warnIcon);
+  function renderTop() {
+    el('size').textContent = set.size;
+    const call = set.story.verdict;
+    el('status').innerHTML = `${toneIcon(call.tone)}<span>${esc(call.title)}</span>`;
+    const head = call.tone === 'warn' || call.tone === 'draft'
+      ? `<li class="vh">${toneIcon(call.tone)}<div><strong>${esc(call.title)}</strong>${set.warnings.filter((w) => w.key === 'problem').map((w) => `<div>${esc(w.text)}</div>`).join('')}</div></li>`
+      : '';
+    el('warnings').innerHTML = head + set.warnings.map((warning) => (warning.key === 'problem' ? '' : `<li>${warnIcon}<div><button type="button" class="wt" data-go="${warning.targets[0].node}">${esc(warning.text)}</button>${warning.targets.map((target) => `<button type="button" class="lk" data-go="${target.node}">${esc(target.label)}</button>`).join('')}</div></li>`)).join('');
+  }
+
+  // Groups are spaced by margin, not by characters, so a hand selection copies the value intact.
+  const groups = (text, size) => text.match(new RegExp(`.{1,${size}}`, 'g')).map((part) => `<span class="g4">${esc(part)}</span>`).join('<wbr>');
+  const copyButton = (value, what) => `<button type="button" class="cpi" data-copy="${esc(value)}" aria-label="Скопировать ${esc(what)}" title="Скопировать">${copyIcon}</button>`;
+  function renderStandard() {
+    const story = set.story;
+    const call = story.verdict;
+    const mark = (item) => (item.warn ? warnIcon : item.ok ? okIcon : '');
+    const value = (row) => `<span class="kv-v${row.warn ? ' warn' : ''}"><span class="kv-t">${row.warn ? warnIcon : ''}${esc(row.value)}</span>`
+      + (row.address ? `<span class="addr"><span class="mono">${groups(row.address, 4)}</span>${copyButton(row.address, 'адрес')}</span>` : '')
+      + (row.note ? `<span class="note">${esc(row.note)}</span>` : '') + '</span>';
+    const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
+    const problems = call.tone === 'warn' && call.problems.length ? `<ul class="probs">${call.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
+    const term = story.term
+      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `первую отправку мультиподпись примет до ${fmt(story.term.lastSend)}` })
+      : '';
+    const hash = story.print
+      ? `<section class="hash"><div class="hash-h"><h2>${esc(story.print.label)}</h2>${story.print.copy ? copyButton(story.print.hash, 'хэш') : ''}</div>`
+        + `<div class="hash-v mono">${groups(story.print.hash, 4)}</div>`
+        + `<ul class="checks">${story.checks.map((c) => `<li class="${c.warn ? 'warn' : ''}">${mark(c)}${esc(c.text)}</li>`).join('')}</ul>`
+        + `<p class="why">${esc(story.print.why)}</p></section>`
+      : `<ul class="checks">${story.checks.map((c) => `<li class="${c.warn ? 'warn' : ''}">${mark(c)}${esc(c.text)}</li>`).join('')}</ul>`;
+    const acts = story.actions.map((act, i) => `<li><h2>${story.actions.length > 1 ? `<span class="num">${i + 1}</span>` : ''}${esc(act.title)}</h2>`
+      + kv(act.to) + (act.amount ? kv({ label: 'Сумма', value: act.amount }) : '') + act.rows.map(kv).join('') + '</li>').join('');
+    el('standard').innerHTML = '<div class="col">'
+      + `<div class="verdict tone-${call.tone}"><h1>${toneIcon(call.tone)}<span>${esc(call.title)}</span></h1>${story.fileTitle ? `<p class="ftitle">${esc(story.fileTitle)}</p>` : ''}<p class="plain">${esc(story.plain)}</p>${problems}${call.next ? `<p class="next">${esc(call.next)}</p>` : ''}</div>`
+      + hash
+      + (term || story.facts.length ? `<div class="meta">${term}${story.facts.map(kv).join('')}</div>` : '')
+      + `<ol class="acts">${acts}</ol>`
+      + `<p class="foot">Перепроверить: режим Pro показывает, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p></div>`;
+  }
+
+  // The two modes are independent views of one file: switching keeps each one's own scroll and selection.
+  let stdScroll = [0, 0];
+  function setMode(next) {
+    if (mode === 'std' && next === 'pro') stdScroll = [el('standard').scrollTop, window.scrollY];
+    mode = next;
+    el('app').dataset.mode = mode;
+    try { window.history.replaceState(null, '', mode === 'pro' ? '#pro' : '#standard'); } catch (error) { /* the frame may refuse history changes */ }
+    el('mode-std').setAttribute('aria-pressed', String(mode === 'std'));
+    el('mode-pro').setAttribute('aria-pressed', String(mode === 'pro'));
+    if (!set) return;
+    if (mode === 'pro') {
+      render();
+      const row = narrow.matches && el(`row-${rowOf(nodes[selected]).id}`);
+      if (row) row.scrollIntoView({ block: 'center' });
+      return;
+    }
+    el('standard').scrollTop = stdScroll[0];
+    if (narrow.matches) window.scrollTo(0, stdScroll[1]);
+  }
+
+  function renderTree() {
+    const row = rowOf(nodes[selected]);
+    el('tree').innerHTML = visible().map((node) => {
+      const depth = path(node).filter((at) => !hidden(at)).length - 1;
+      const kids = node.children.some((id) => !hidden(nodes[id]));
+      const isOpen = open.has(node.id);
+      const inside = kids && !isOpen ? warningsInside(node) : 0;
+      const guides = Array.from({ length: depth }, (unused, k) => `linear-gradient(var(--line), var(--line)) calc(var(--step) * ${k} + 7px) 0 / 1px 100% no-repeat`).join(', ');
+      const classes = ['r', `k-${node.kind}`, node.meta ? 'meta' : '', node.warn !== undefined ? 'warn' : '', node === row ? 'on' : ''].filter(Boolean).join(' ');
+      const toggle = kids ? `<button type="button" class="tw" tabindex="-1" data-toggle="${node.id}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Свернуть' : 'Развернуть'}">${chevron}</button>` : '<span class="sp"></span>';
+      const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}">${esc(node.short || node.value || '')}</span>`;
+      return `<div class="${classes}" role="treeitem" id="row-${node.id}" data-id="${node.id}" aria-selected="${node === row}"${kids ? ` aria-expanded="${isOpen}"` : ''} style="--d: ${depth}">`
+        + `<span class="gt">${node.warn !== undefined ? warnIcon : ''}</span>`
+        + `<span class="rl"${guides ? ` style="background: ${guides}"` : ''}>${toggle}<span class="nm${node.mono ? ' mono' : ''}">${esc(node.label)}</span>${inside ? `<span class="cnt">${warnIcon}${inside}</span>` : ''}</span>${value}</div>`;
+    }).join('');
+  }
+
+  function buildDump() {
+    const count = set.hex.length;
+    const meta = new Array(count).fill(true);
+    const unknown = new Array(count).fill(false);
+    leaves.forEach((leaf) => {
+      for (let n = Math.floor(leaf.b0 / 4); n < Math.ceil(leaf.b1 / 4); n++) {
+        if (!leaf.meta) meta[n] = false;
+        if (leaf.raw) unknown[n] = true;
+      }
+    });
+    const flagged = new Array(count).fill(false);
+    set.marks.forEach(([from, to, kind]) => {
+      if (kind !== 'x') return;
+      for (let n = Math.floor(from / 4); n < Math.ceil(to / 4); n++) flagged[n] = true;
+    });
+    const cell = (n) => `<i data-n="${n}" class="${meta[n] ? 'c' : flagged[n] ? 'x' : unknown[n] ? 'u' : ''}">${set.hex[n]}</i>`;
+    const lines = [];
+    for (let line = 0; line < count / 2; line += 16) {
+      let bytes = '';
+      for (let byte = line; byte < Math.min(line + 16, count / 2); byte++) bytes += `<span class="by${byte % 16 === 7 ? ' mid' : ''}">${cell(byte * 2)}${cell(byte * 2 + 1)}</span>`;
+      lines.push(`<div class="hl"><span class="ho">${line.toString(16).toUpperCase().padStart(4, '0')}</span>${bytes}</div>`);
+    }
+    el('dump').innerHTML = lines.join('');
+    nibbles = Array.from(el('dump').querySelectorAll('i'));
+    el('ruler').innerHTML = `<span class="ho"></span>${Array.from({ length: 16 }, (unused, i) => `<span class="by${i === 7 ? ' mid' : ''}">${i.toString(16).toUpperCase().padStart(2, '0')}</span>`).join('')}`;
+  }
+
+  function paint(node, full, part) {
+    nibbles.forEach((nibble, n) => {
+      const from = n * 4;
+      const overlap = node && node.b0 < from + 4 && from < node.b1;
+      const whole = overlap && node.b0 <= from && from + 4 <= node.b1;
+      nibble.classList.toggle(full, Boolean(whole));
+      if (part) nibble.classList.toggle(part, Boolean(overlap && !whole));
+    });
+  }
+
+  function strip(node) {
+    const first = Math.floor(node.b0 / 8);
+    const last = Math.ceil(node.b1 / 8) - 1;
+    let bytes = [];
+    for (let byte = first; byte <= last; byte++) bytes.push(byte);
+    if (bytes.length > 8) bytes = [...bytes.slice(0, 3), null, ...bytes.slice(-3)];
+    const cells = bytes.map((byte) => (byte === null ? '<span class="gap">…</span>' : `<span class="bb"><span class="mono">${set.hex.slice(byte * 2, byte * 2 + 2)}</span><span class="bits">${Array.from({ length: 8 }, (unused, i) => `<i${node.b0 <= byte * 8 + i && byte * 8 + i < node.b1 ? ' class="f"' : ''}></i>`).join('')}</span></span>`)).join('');
+    return `<div class="strip" role="img" aria-label="Биты поля в его байтах">${cells}</div><div class="cap">Поле занимает байты не целиком: закрашены его биты</div>`;
+  }
+
+  function excerpt(node) {
+    const from = Math.floor(node.b0 / 8 / 16);
+    const to = Math.min(Math.floor((node.b1 - 1) / 8 / 16), from + 3);
+    return `<div class="exc mono" aria-hidden="true">${Array.from(el('dump').children).slice(from, to + 1).map((line) => line.outerHTML).join('')}</div>`;
+  }
+
+  function source(src) {
+    const tint = (line) => (line.trim().startsWith(';;')
+      ? `<span class="cm">${esc(line)}</span>`
+      : esc(line).replace(/\b(int|cell|slice|impure|method_id)\b|\b(\d+)\b/g, (hit, keyword, digits) => (keyword ? `<span class="kw">${keyword}</span>` : `<span class="nu">${digits}</span>`)));
+    return `<div class="src"><div class="srch"><span class="mono">${esc(src.file)}</span> · строки ${src.from}–${src.from + src.lines.length - 1}</div><div class="listing mono">${src.lines.map((line, i) => `<div class="ln"><span class="no">${src.from + i}</span><span class="tx">${tint(line) || ' '}</span></div>`).join('')}</div></div>`;
+  }
+
+  function renderDetails() {
+    const node = nodes[selected];
+    const trail = path(node).slice(0, -1).map((at) => esc(at.label)).join(' › ');
+    const size = node.b1 - node.b0;
+    const value = node.value;
+    const folded = el('details').classList.contains('min');
+    const rows = [`<dt>Байты</dt><dd class="mono">${span(node)}</dd>`];
+    if (node.bits) rows.push(`<dt>Биты</dt><dd>${node.bits[0] === node.bits[1] ? node.bits[0] : `${node.bits[0]}–${node.bits[1]}`} в ячейке ${node.cell} · ${size} ${plural(size, 'бит', 'бита', 'бит')}</dd>`);
+    if (node.hex) rows.push(`<dt>Код</dt><dd class="mono">${esc(node.hex)}</dd>`);
+    if (node.was) rows.push(`<dt>В исходнике</dt><dd class="mono">${esc(node.was)}</dd>`);
+    if (node.hash && node.parent === null && set.story.print && set.multisig) rows.push(`<dt>${esc(set.story.print.label)}</dt><dd><span class="mono">${set.story.print.hash.slice(0, 12)}…${set.story.print.hash.slice(-12)}</span></dd>`);
+    if (node.hash) rows.push(`<dt>Хэш ячейки</dt><dd><span class="mono" title="${node.hash}">${node.hash.slice(0, 12)}…${node.hash.slice(-12)}</span> <button type="button" class="cp" data-copy="${node.hash}">Скопировать</button></dd>`);
+    if (node.links) rows.push(`<dt>Куда</dt><dd>${node.links.map((link) => `<button type="button" class="lk in" data-go="${link.node}">${esc(link.label)}</button>`).join('')}</dd>`);
+    if (node.leaf && !aligned(node)) {
+      const near = ownersOf(Math.floor(node.b0 / 8) * 8, Math.ceil(node.b1 / 8) * 8).filter((leaf) => leaf !== node);
+      if (near.length) rows.push(`<dt>В тех же байтах</dt><dd>${near.map((leaf) => `<button type="button" class="lk in" data-go="${leaf.id}">${esc(leaf.label)}</button>`).join('')}</dd>`);
+    }
+    el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button>`
+      + `${trail ? `<div class="crumb">${trail}</div>` : ''}`
+      + `<h2${node.mono && node.kind === 'op' ? ' class="mono"' : ''}>${esc(node.label)}</h2>`
+      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${esc(value)}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
+      + (node.warn !== undefined ? `<div class="dw">${warnIcon}<span>${esc(node.raw ? 'Страница не знает формат этих данных' : set.warnings[node.warn].text)}</span></div>` : '')
+      + (node.note && node.warn === undefined ? `<p class="dn">${esc(node.note)}</p>` : '')
+      + `<dl class="loc">${rows.join('')}</dl>`
+      + (node.leaf && !aligned(node) ? strip(node) : '')
+      + excerpt(node)
+      + (node.src ? source(node.src) : '');
+    el('details').scrollTop = 0;
+  }
+
+  function describe(from, to) {
+    const owners = ownersOf(from, to);
+    const names = owners.map((leaf) => {
+      const cell = path(leaf).reverse().find((at) => at.kind === 'cell');
+      return leaf.label + (cell ? ` (ячейка ${cell.cell})` : '');
+    });
+    return `${hex4(Math.floor(from / 8))} · ${names.join(', ')}`;
+  }
+  function renderStatus(nibble) {
+    const node = nodes[selected];
+    el('dstat').textContent = nibble === undefined ? `Выбрано: ${node.label} · ${span(node)}` : describe(Math.floor(nibble / 2) * 8, Math.floor(nibble / 2) * 8 + 8);
+  }
+
+  function keepInView(pane, first, last) {
+    if (!first || pane.scrollHeight <= pane.clientHeight) return;
+    const top = first.offsetTop;
+    const bottom = (last || first).offsetTop + (last || first).offsetHeight;
+    if (top >= pane.scrollTop && bottom <= pane.scrollTop + pane.clientHeight) return;
+    const room = pane.clientHeight - (bottom - top);
+    pane.scrollTop = Math.max(0, room > 0 ? top - room / 2 : top - 8);
+  }
+
+  function render(reveal) {
+    renderTree();
+    paint(nodes[selected], 'on', 'part');
+    renderDetails();
+    renderStatus();
+    const row = el(`row-${rowOf(nodes[selected]).id}`);
+    const pane = el('tree');
+    const widest = Array.from(pane.querySelectorAll('.rl')).reduce((max, label) => Math.max(max, Array.from(label.children).reduce((sum, part) => sum + (part.classList.contains('nm') ? part.scrollWidth : part.offsetWidth) + 6, parseFloat(getComputedStyle(label).paddingLeft))), 0);
+    pane.style.setProperty('--lab', `${Math.min(widest + 4, pane.clientWidth * 0.6)}px`);
+    if (row) pane.setAttribute('aria-activedescendant', row.id);
+    keepInView(pane, row);
+    const lit = nibbles.filter((nibble) => nibble.classList.contains('on') || nibble.classList.contains('part'));
+    if (lit.length) keepInView(el('dump'), lit[0].closest('.hl'), lit[lit.length - 1].closest('.hl'));
+    if (reveal && narrow.matches && row) row.scrollIntoView({ block: 'start' });
+  }
+
+  function select(id, reveal) {
+    const node = nodes[id];
+    path(node).forEach((at) => { if (at !== node && !hidden(at)) open.add(at.id); });
+    selected = id;
+    render(reveal);
+  }
+
+  function toggle(id) {
+    if (open.has(id)) open.delete(id); else open.add(id);
+    if (!visible().includes(nodes[selected]) && !hidden(nodes[selected])) selected = id;
+    render();
+  }
+
+  function show(data) {
+    set = prepare(data);
+    el('app').classList.remove('empty');
+    nodes = set.nodes;
+    leaves = nodes.filter((node) => node.leaf);
+    open = new Set(nodes.filter((node) => node.open).map((node) => node.id));
+    showMeta = false;
+    el('show-meta').checked = false;
+    selected = set.select;
+    path(nodes[selected]).forEach((at) => { if (at.id !== selected) open.add(at.id); });
+    buildDump();
+    renderTop();
+    renderStandard();
+    render();
+  }
+
+  el('tree').addEventListener('click', (event) => {
+    const twisty = event.target.closest('[data-toggle]');
+    if (twisty) { toggle(Number(twisty.dataset.toggle)); return; }
+    const row = event.target.closest('.r');
+    if (!row) return;
+    const id = Number(row.dataset.id);
+    if (event.detail === 2 && nodes[id].children.some((child) => !hidden(nodes[child]))) toggle(id); else select(id);
+  });
+  el('tree').addEventListener('keydown', (event) => {
+    const list = visible();
+    const node = rowOf(nodes[selected]);
+    const at = list.indexOf(node);
+    const kids = node.children.filter((id) => !hidden(nodes[id]));
+    let next = null;
+    if (event.key === 'ArrowDown') next = list[Math.min(at + 1, list.length - 1)];
+    else if (event.key === 'ArrowUp') next = list[Math.max(at - 1, 0)];
+    else if (event.key === 'PageDown') next = list[Math.min(at + 10, list.length - 1)];
+    else if (event.key === 'PageUp') next = list[Math.max(at - 10, 0)];
+    else if (event.key === 'Home') next = list[0];
+    else if (event.key === 'End') next = list[list.length - 1];
+    else if (event.key === 'ArrowRight') {
+      if (kids.length && !open.has(node.id)) toggle(node.id); else if (kids.length) next = nodes[kids[0]];
+    } else if (event.key === 'ArrowLeft') {
+      if (kids.length && open.has(node.id)) toggle(node.id); else if (node.parent !== null) next = nodes[node.parent];
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      if (kids.length) toggle(node.id);
+    } else return;
+    event.preventDefault();
+    if (next) select(next.id);
+  });
+
+  const preview = (node, row, nibble) => {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      paint(node, 'hov');
+      el('tree').querySelectorAll('.r.hov').forEach((item) => item.classList.remove('hov'));
+      if (row) row.classList.add('hov');
+      renderStatus(nibble);
+    }, node ? 120 : 0);
+  };
+  el('tree').addEventListener('mouseover', (event) => {
+    const row = event.target.closest('.r');
+    preview(row ? nodes[row.dataset.id] : null, null);
+  });
+  el('tree').addEventListener('mouseleave', () => preview(null, null));
+  el('dump').addEventListener('mouseover', (event) => {
+    const nibble = event.target.closest('i');
+    if (!nibble) { preview(null, null); return; }
+    const n = Number(nibble.dataset.n);
+    const leaf = ownersOf(n * 4, n * 4 + 4)[0];
+    preview(leaf, el(`row-${rowOf(leaf).id}`), n);
+  });
+  el('dump').addEventListener('mouseleave', () => preview(null, null));
+  el('dump').addEventListener('click', (event) => {
+    const nibble = event.target.closest('i');
+    if (!nibble) return;
+    const from = Number(nibble.dataset.n) * 4;
+    const owners = ownersOf(from, from + 4);
+    const current = owners.findIndex((leaf) => leaf.id === selected);
+    select(owners[(current + 1) % owners.length].id);
+    el('tree').focus({ preventScroll: true });
+  });
+
+  el('show-meta').addEventListener('change', (event) => {
+    const pane = el('tree');
+    const before = el(`row-${rowOf(nodes[selected]).id}`);
+    const offset = before ? before.offsetTop - pane.scrollTop : 0;
+    showMeta = event.target.checked;
+    render();
+    const after = el(`row-${rowOf(nodes[selected]).id}`);
+    if (after) pane.scrollTop = after.offsetTop - offset;
+  });
+  document.addEventListener('click', (event) => {
+    const copy = event.target.closest('[data-copy]');
+    if (copy) {
+      const icon = copy.classList.contains('cpi');
+      const label = (text) => {
+        if (icon) {
+          copy.innerHTML = okIcon;
+          copy.title = text;
+        } else copy.textContent = text;
+        clearTimeout(copy.timer);
+        copy.timer = setTimeout(() => { if (icon) { copy.innerHTML = copyIcon; copy.title = 'Скопировать'; } else copy.textContent = 'Скопировать'; }, 1600);
+      };
+      const fallback = () => {
+        const range = document.createRange();
+        range.selectNodeContents(copy.previousElementSibling);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        label('Выделено, нажмите Ctrl+C');
+      };
+      try { navigator.clipboard.writeText(copy.dataset.copy).then(() => label('Скопировано'), fallback); } catch (error) { fallback(); }
+      return;
+    }
+    const switcher = event.target.closest('button[data-mode]');
+    if (switcher) { setMode(switcher.dataset.mode); return; }
+    const go = event.target.closest('[data-go]');
+    if (go) { select(Number(go.dataset.go), true); el('tree').focus({ preventScroll: true }); return; }
+    const sheet = event.target.closest('#sheet');
+    if (!sheet) return;
+    const folded = el('details').classList.toggle('min');
+    sheet.textContent = folded ? 'Показать' : 'Свернуть';
+    sheet.setAttribute('aria-expanded', String(!folded));
+  });
+
+  let files = [];
+  let current = 0;
+  let plan = null;
+  function rebuild() {
+    files.forEach((f) => {
+      try {
+        f.view = api.build(f.bytes, f.name, plan || undefined);
+        f.error = null;
+      } catch (error) {
+        f.view = null;
+        f.error = error.message;
+      }
+    });
+  }
+  function renderRail() {
+    el('plan').innerHTML = plan
+      ? `<span class="muted">План</span> <span class="mono">${esc(plan.name)}</span><button type="button" class="drop" id="drop-plan" aria-label="Убрать план" title="Убрать план"><svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2 2 8"></path></svg></button>`
+      : api.readPlan && files.some((f) => f.view && f.view.multisig) ? '<span class="muted">План не загружен</span>' : '';
+    el('app').classList.toggle('many', files.length > 1);
+    el('rail').innerHTML = files.map((f, i) => {
+      const tone = f.view ? f.view.story.verdict.tone : 'warn';
+      return `<button type="button" class="fi${i === current ? ' on' : ''}" data-file="${i}" aria-current="${i === current}">${toneIcon(tone)}<span class="fn mono">${esc(f.name)}</span></button>`;
+    }).join('');
+  }
+  let planError = '';
+  // A refusal written by this page is already Russian; anything else came from a library and is shown under a plain heading.
+  const failure = (f) => (/^[А-Яа-яЁё]/.test(f.error)
+    ? `${warnIcon}<span>${esc(f.name)}: ${esc(f.error)}</span>`
+    : `${warnIcon}<span>${esc(f.name)}: файл повреждён, страница не смогла разобрать BOC</span><span class="orig mono">${esc(f.error)}</span>`);
+  function refresh() {
+    renderRail();
+    if (planError) el('plan').innerHTML = `${warnIcon} <span>${esc(planError)}</span>`;
+    const f = files[current];
+    if (!f) return;
+    const fname = el('fname');
+    fname.textContent = f.view ? f.name : '';
+    fname.classList.toggle('mono', !f.pasted);
+    if (f.view) {
+      el('error').hidden = true;
+      show(f.view);
+      return;
+    }
+    el('app').classList.add('empty');
+    el('error').hidden = false;
+    el('error').innerHTML = failure(f);
+  }
+  const looksLikePlan = (name, bytes) => Boolean(api.readPlan) && (/\.json$/i.test(name) || new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^﻿/, '').trimStart().startsWith('{'));
+  async function take(list) {
+    const items = await Promise.all(Array.from(list).map(async (file) => (file instanceof Blob ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : file)));
+    const orders = [];
+    for (const { name, bytes, pasted } of items) {
+      if (!looksLikePlan(name, bytes)) { orders.push({ bytes, name, pasted }); continue; }
+      try {
+        plan = { value: api.readPlan(JSON.parse(new TextDecoder().decode(bytes).replace(/^﻿/, ''))), name };
+        planError = '';
+      } catch (error) {
+        planError = `План ${name} не прочитан: ${error instanceof SyntaxError ? 'это не JSON' : error.message}`;
+      }
+    }
+    if (orders.length) {
+      const known = plan && api.planFiles ? api.planFiles(plan.value) : [];
+      const rank = (name) => (known.indexOf(name) < 0 ? known.length : known.indexOf(name));
+      files = orders.sort((x, y) => rank(x.name) - rank(y.name) || x.name.localeCompare(y.name));
+      current = 0;
+    }
+    rebuild();
+    refresh();
+  }
+  document.addEventListener('paste', (event) => {
+    const data = event.clipboardData;
+    if (!data) return;
+    if (data.files && data.files.length) { event.preventDefault(); take(data.files); return; }
+    const text = data.getData('text').trim();
+    if (!text) return;
+    event.preventDefault();
+    take([{ name: 'из буфера обмена', bytes: new TextEncoder().encode(text), pasted: true }]);
+  });
+  document.addEventListener('change', (event) => {
+    if (!event.target.matches('#pick, .pick')) return;
+    take(event.target.files);
+    event.target.value = '';
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('#drop-plan')) { plan = null; rebuild(); refresh(); return; }
+    const item = event.target.closest('[data-file]');
+    if (item) { current = Number(item.dataset.file); refresh(); }
+  });
+  el('rail').addEventListener('keydown', (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step || !files.length) return;
+    event.preventDefault();
+    current = (current + step + files.length) % files.length;
+    refresh();
+    el('rail').querySelector('.on').focus();
+  });
+  ['dragenter', 'dragover'].forEach((type) => document.addEventListener(type, (event) => { event.preventDefault(); el('app').classList.add('dragging'); }));
+  ['dragleave', 'drop'].forEach((type) => document.addEventListener(type, (event) => {
+    event.preventDefault();
+    if (type === 'dragleave' && event.relatedTarget) return;
+    el('app').classList.remove('dragging');
+    if (type === 'drop' && event.dataTransfer) take(event.dataTransfer.files);
+  }));
+  refresh();
+  setMode(window.location.hash === '#pro' ? 'pro' : 'std');
+  window.addEventListener('hashchange', () => setMode(window.location.hash === '#pro' ? 'pro' : 'std'));
+  return { take };
+}

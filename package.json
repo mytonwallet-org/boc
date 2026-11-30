@@ -1,0 +1,28 @@
+{
+  "name": "boc",
+  "version": "0.1.0",
+  "description": "Offline page that reads any TON bag of cells and names every bit of it",
+  "license": "MIT",
+  "private": true,
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "ts-node scripts/build.ts",
+    "test": "jest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ton/core": "0.63.1",
+    "@ton/crypto": "3.3.0",
+    "@ton/tasm": "0.6.1",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/jest": "29.5.1",
+    "@types/node": "18.15.5",
+    "esbuild": "0.23.1",
+    "jest": "29.5.0",
+    "ts-jest": "29.1.0",
+    "ts-node": "10.9.1",
+    "typescript": "4.9.5"
+  }
+}
