@@ -76,7 +76,7 @@ describe('the page reads any bag of cells', () => {
     const v = view(walletV4(1, [transfer]));
     expect(v.story.actions[0].rows.map((r) => r.label)).toContain('Приложено TON');
     expect(JSON.stringify(v.story)).not.toMatch(/на комиссию/);
-    expect(sendModeText(3)).toBe('3: комиссия сверх суммы, если отправить это сообщение не удастся, оно будет пропущено');
+    expect(sendModeText(3)).toBe('3: комиссия сверх суммы, при некоторых ошибках отправки, например нехватке средств, это сообщение будет пропущено');
   });
 
   it('a wallet v5 external message follows its list of actions', () => {
@@ -191,7 +191,7 @@ describe('pool commands in a multisig order', () => {
     const act = v.story.actions[0];
     expect(act.title).toBe('Получатель выполнит код из сообщения');
     expect(act.rows.find((r) => r.label === 'Затем выполнит')).toMatchObject({ warn: true, value: 'код из этого сообщения' });
-    expect(act.rows.find((r) => r.label === 'Хэш кода')?.hash).toBe(code.hash().toString('hex').toUpperCase());
+    expect(act.rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash).toBe(code.hash().toString('hex').toUpperCase());
     expect(v.story.checks).toContainEqual({ warn: true, text: 'после обновления контракт выполнит код из этого сообщения' });
   });
 });
@@ -217,8 +217,8 @@ describe('commands are never mistaken for one another', () => {
     const wrapper = beginCell().storeUint(0xff00, 16).storeRef(inner).endCell();
     const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgradeWith(wrapper))).endCell());
     const rows = v.story.actions[0].rows;
-    expect([rows.find((r) => r.label === 'Хэш кода')?.hash, rows.find((r) => r.label === 'Хэш ячейки по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
-    expect(rows.find((r) => r.label === 'Хэш кода')?.note).toMatch(/всё, что выполнится/);
+    expect([rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash, rows.find((r) => r.label === 'Хэш ячейки по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
+    expect(rows.find((r) => r.label === 'Хэш выполняемого кода')?.note).toMatch(/всё, что выполнится/);
     expect(rows.find((r) => r.label === 'Затем выполнит')?.note).toMatch(/Сверьте его хэш$/);
   });
 
@@ -229,11 +229,45 @@ describe('commands are never mistaken for one another', () => {
     expect(v.story.actions[0].rows.find((r) => r.label === 'Затем выполнит')?.note).toMatch(/может изменить и код, и данные/);
   });
 
-  it('a pool command whose arguments are missing opens as a bare command instead of being told from its op', () => {
-    for (const op of [0x9971881c, 0x5e517f36, 0x79e7c016, 0x96e7f528]) {
-      const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(beginCell().storeUint(op, 32).endCell())).endCell());
-      expect(v.story.actions[0].title).toBe(`Команда ${opName(op)}`);
+  it('a known command cut short of its query_id opens as a bare command instead of being told from its op', () => {
+    const order = (body: Cell) => view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(body)).endCell());
+    for (const op of [0x9971881c, 0x5e517f36, 0x79e7c016, 0x96e7f528, 0x139a1b4e, 0x0f8a7ea5]) {
+      expect(order(beginCell().storeUint(op, 32).endCell()).story.actions[0].title).toBe(`Команда ${opName(op)} (без query_id и аргументов)`);
     }
+    const short = order(beginCell().storeUint(0x139a1b4e, 32).storeUint(1, 8).endCell());
+    expect([short.story.actions[0].title, short.rawBytes]).toEqual(['Команда halt (аргументы не прочитаны)', 1]);
+  });
+
+  it('a body cell first met in another role still gives its message the command', () => {
+    const sudoer = beginCell().storeUint(0x79e7c016, 32).storeUint(0, 64).storeAddress(OWNER).endCell();
+    const message = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), init: { code: beginCell().storeUint(0xff00, 16).endCell(), data: sudoer }, body: sudoer }), { forceRef: true })).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(message).endCell());
+    expect(v.story.actions[0].title).toBe('Получатель сменит sudoer');
+  });
+
+  it('one message cell sent twice with different modes is told with the mode of each sending', () => {
+    const message = send(beginCell().storeUint(0x139a1b4e, 32).storeUint(0, 64).endCell());
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(message).storeUint(128, 8).storeRef(message).endCell());
+    expect(v.story.actions.map((a) => a.amount)).toEqual([ton(toNano('0.5')), 'весь баланс']);
+  });
+
+  it('an upgrade that replaces code and then runs code shows the hash of each, under its own name', () => {
+    const [fresh, after] = [beginCell().storeUint(0xff00, 16).storeUint(1, 8).endCell(), beginCell().storeUint(0xff00, 16).endCell()];
+    const body = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(1).storeBit(1).storeRef(fresh).storeRef(after).endCell();
+    const rows = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(body)).endCell()).story.actions[0].rows;
+    expect([rows.find((r) => r.label === 'Код')?.hash, rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash]).toEqual([hex(fresh), hex(after)]);
+  });
+
+  it('the time a governor change is asked for keeps its seconds and is not promised to be accepted', () => {
+    const at = 1800000059;
+    const body = beginCell().storeUint(0x9971881c, 32).storeUint(0, 64).storeUint(at, 48).endCell();
+    const act = view(beginCell().storeUint(1900000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(body)).endCell()).story.actions[0];
+    expect(act.title).toBe('Получателя просят назначить, когда можно сменить governor');
+    expect(act.rows[0].note).toMatch(/точная граница на 59 с позже; пул примет команду, только если до этого времени больше суток/);
+    const soon = Math.floor(Date.now() / 1000) + 600;
+    const late = view(beginCell().storeUint(1900000000n * 2n ** 32n, 64).storeUint(3, 8)
+      .storeRef(send(beginCell().storeUint(0x9971881c, 32).storeUint(0, 64).storeUint(soon, 48).endCell())).endCell()).story.actions[0];
+    expect([act.rows[0].warn, late.rows[0].warn]).toEqual([false, true]);
   });
 
   it('halt and unhalt are told of the recipient, since a controller takes them as well as the pool', () => {
@@ -246,7 +280,7 @@ describe('commands are never mistaken for one another', () => {
     const code = beginCell().storeUint(0xff00, 16).endCell();
     const v = view(send(upgradeWith(code)));
     expect(v.story.actions).toHaveLength(1);
-    expect(v.story.actions[0].rows.find((r) => r.label === 'Хэш кода')?.hash).toBe(hex(code));
+    expect(v.story.actions[0].rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash).toBe(hex(code));
     expect(view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: comment('hi') }))).endCell()).story.actions).toHaveLength(0);
   });
 

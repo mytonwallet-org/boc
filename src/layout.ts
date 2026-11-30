@@ -201,8 +201,9 @@ function readEitherPayload(r: Reader, name: string): void {
 // Fields of the bodies whose layout is public: the pool's own commands, jettons and NFTs.
 const SCHEMAS = new Map<number, (r: Reader) => void>([
   [Op.governor.prepare_governance_migration, (r) => {
-    r.take('governor_update_after', (s) => s.loadUint(48), (t) => ({ value: `${utc(t)} UTC` }),
+    const t = r.take('governor_update_after', (s) => s.loadUint(48), (v) => ({ value: `${utc(v)} UTC` }),
       'С этого момента пул примет смену governor. До него сообщение с новым governor пул отклонит.');
+    r.fields[r.fields.length - 1].facts = [['governor_update_after_unix', String(t)]];
   }],
   [Op.governor.set_roles, (r) => {
     for (const name of ['governor', 'interest_manager', 'halter', 'approver']) {
@@ -217,14 +218,19 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
       const names = ['data', 'code', 'after_upgrade'].filter((_, i) => f[i]);
       return { value: names.length ? `подняты: ${names.join(', ')}` : 'все три пусты', warnKey: f[0] ? 'data' : f[1] ? 'code' : undefined };
     }, 'Три флага: заменить данные, заменить код, выполнить код после обновления.');
+    const hex = (c: Cell) => c.hash().toString('hex').toUpperCase();
+    const refs = r.s.clone();
+    const facts: [string, string][] = [];
+    if (present[0]) facts.push(['new_data_hash', hex(refs.loadRef())]);
+    if (present[1]) facts.push(['new_code_hash', hex(refs.loadRef())]);
+    if (present[2]) {
+      const after = refs.loadRef();
+      facts.push(['after_upgrade_hash', hex(after)], ...after.refs.map((c) => ['after_upgrade_ref', hex(c)] as [string, string]));
+    }
+    r.fields[r.fields.length - 1].facts = facts;
     if (present[0]) r.ref({ kind: 'raw', title: 'новые данные', note: 'Новое содержимое хранилища получателя, заменит текущее целиком.', warn: 'data' });
     if (present[1]) r.ref({ kind: 'code', title: 'новый код', warn: 'code' });
-    if (present[2]) {
-      const after = r.s.clone().loadRef();
-      const hex = (c: Cell) => c.hash().toString('hex').toUpperCase();
-      r.fields[r.fields.length - 1].facts = [['after_upgrade_hash', hex(after)], ...after.refs.map((c) => ['after_upgrade_ref', hex(c)] as [string, string])];
-      r.ref({ kind: 'after-upgrade' });
-    }
+    if (present[2]) r.ref({ kind: 'after-upgrade' });
   }],
   [Op.sudo.send_message, (r) => {
     r.take('send_mode', (s) => s.loadUint(8), num, 'Режим отправки вложенного сообщения.');
@@ -270,7 +276,8 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
 ]);
 const NO_ARGS = new Set<number>([Op.governor.unhalt, Op.halter.halt, Op.controller.approve, Op.controller.disapprove, Op.jetton.excesses]);
 
-// Returns the operation it read, for the plain view of the file.
+// Returns the operation it read, for the plain view of the file. A known command cut short of its query_id never comes back
+// under its bare name: the plain view tells a command by that name, and would tell one the recipient cannot even parse.
 function readBody(r: Reader): string {
   const op = r.take('op', (s) => s.loadUint(32), (v) => ({ value: opName(v), short: opName(v) }), 'Команда получателю: первые 32 бита тела.');
   if (op === 0) {
@@ -278,10 +285,10 @@ function readBody(r: Reader): string {
     if (r.s.remainingRefs) r.ref({ kind: 'text-tail' });
     return `комментарий «${text}»`;
   }
-  if (r.s.remainingBits === 0 && r.s.remainingRefs === 0) return opName(op);
+  if (r.s.remainingBits === 0 && r.s.remainingRefs === 0) return OPS_KNOWN(op) ? `${opName(op)} (без query_id и аргументов)` : opName(op);
   if (r.s.remainingBits < 64) {
     r.rest('аргументы', NOTES.raw);
-    return opName(op);
+    return OPS_KNOWN(op) ? `${opName(op)} (аргументы не прочитаны)` : opName(op);
   }
   r.take('query_id', (s) => s.loadUintBig(64), num, 'Метка запроса, на исполнение не влияет.');
   const schema = SCHEMAS.get(op);
@@ -703,10 +710,24 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     const again = seen.get(info.index);
     if (again) {
       // Each repeat replays what the cell holds, so a crafted file of shared cells is capped instead of doubling at every level.
+      const found1 = ctx.found.length;
       if (ctx.found.length < MAX_FOUND) ctx.found.push(...(foundIn.get(info.index) ?? []).slice(0, MAX_FOUND - ctx.found.length));
       // A body several messages share is read once, but each of those messages carries its command.
-      const body = bodyIn.get(info.index);
-      if (body && role.kind === 'body' && role.message?.kind === 'message') Object.assign(role.message, body);
+      // What a cell says depends on the role it is read in, and the first reading may have been in another one.
+      if (role.kind === 'body' && role.message?.kind === 'message') {
+        if (!bodyIn.has(info.index) && info.cell) {
+          try {
+            readCell(role, info.cell, { name: ctx.name, found: [], ext: ctx.ext });
+            bodyIn.set(info.index, { op: role.message.op, fields: role.message.fields });
+          } catch { /* the message stays without a command */ }
+        }
+        Object.assign(role.message, bodyIn.get(info.index));
+      }
+      if (role.kind === 'message' && role.mode !== undefined) {
+        const at = ctx.found.length - (foundIn.get(info.index)?.length ?? 0);
+        const first = ctx.found[at];
+        if (at >= found1 && first?.kind === 'message' && first.type === 'internal') ctx.found[at] = { ...first, mode: role.mode };
+      }
       const node = add(parent, {
         kind: 'cell', label: `Ячейка ${info.index} · повтор`, value: 'та же ячейка, что выше', short: 'та же, что выше',
         b0: again.b0, b1: again.b1, cell: info.index, note: 'Одинаковые ячейки файл хранит один раз, а ссылаются на неё все родители.',

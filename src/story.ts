@@ -32,7 +32,6 @@ const STANDARD_ROWS = new Set(['amount', 'destination', 'response_destination', 
 const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]}` : parts[0] ?? '');
 const digits = (v = '') => v.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const isSet = (v?: string) => Boolean(v && isAddress(v));
-const fromUtc = (v = '') => Date.parse(`${v.replace(' UTC', '').replace(' ', 'T')}:00Z`) / 1000;
 
 type Told = Action & { part: string };
 
@@ -43,11 +42,16 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
   const read = (...names: string[]) => names.every((name) => f(name) !== undefined);
   switch (m.op) {
     case 'prepare_governance_migration': {
-      if (!read('governor_update_after')) return undefined;
-      const t = fromUtc(f('governor_update_after'));
+      if (!read('governor_update_after_unix')) return undefined;
+      const t = Number(f('governor_update_after_unix'));
+      const exact = t % 60 ? `, точная граница на ${t % 60} с позже` : '';
+      // The pool takes this command only while the time is more than a day ahead, so the title names what is asked, not what will hold.
       return {
-        title: 'Получатель запомнит, когда можно сменить governor', part: `разрешит смену governor после ${local(t)}`,
-        rows: [{ label: 'Смена governor разрешена после', value: local(t), note: `${utc(t)} UTC; остальные роли меняются без ожидания` }],
+        title: 'Получателя просят назначить, когда можно сменить governor', part: `просит разрешить смену governor после ${local(t)}`,
+        rows: [{
+          label: 'Смена governor после', value: local(t), warn: t * 1000 - Date.now() <= 86400_000,
+          note: `${utc(t)} UTC${exact}; пул примет команду, только если до этого времени больше суток. Остальные роли меняются без ожидания`,
+        }],
       };
     }
     case 'set_roles': {
@@ -75,13 +79,13 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
       const [data, code, after] = ['data', 'code', 'after_upgrade'].map((k) => raised.includes(k));
       // The flags speak of what the message replaces itself: code it runs afterwards may rewrite both.
       const rows: Row[] = [
-        { label: 'Код', value: code ? 'заменяется' : after ? 'сообщение его не заменяет' : 'не меняется', warn: code },
-        { label: 'Данные', value: data ? 'заменяются целиком' : after ? 'сообщение их не заменяет' : 'не меняются', warn: data },
+        { label: 'Код', value: code ? 'заменяется, хэш нового:' : after ? 'сообщение его не заменяет' : 'не меняется', warn: code, hash: f('new_code_hash') },
+        { label: 'Данные', value: data ? 'заменяются целиком, хэш новых:' : after ? 'сообщение их не заменяет' : 'не меняются', warn: data, hash: f('new_data_hash') },
         after
           ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: 'что делает этот код, страница не знает: он может изменить и код, и данные получателя. Сверьте его хэш' }
           : { label: 'Затем выполнит', value: 'ничего' },
       ];
-      if (after && afterHash) rows.push({ label: 'Хэш кода', value: '', hash: afterHash, note: inner.length ? 'по нему сверяют всё, что выполнится: он покрывает и ячейки по ссылкам' : undefined });
+      if (after && afterHash) rows.push({ label: 'Хэш выполняемого кода', value: '', hash: afterHash, note: inner.length ? 'по нему сверяют всё, что выполнится: он покрывает и ячейки по ссылкам' : undefined });
       // Sources compile to the inner cell when the outer one only passes arguments on, which the hash of the outer one alone would hide.
       for (const h of inner) rows.push({ label: 'Хэш ячейки по ссылке', value: '', hash: h, note: 'если код выше только передаёт параметры и переходит сюда, исходники дают этот хэш' });
       const what = [code ? 'заменит код' : '', data ? 'заменит данные' : '', after ? 'выполнит код из сообщения' : ''].filter(Boolean);

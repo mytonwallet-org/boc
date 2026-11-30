@@ -130,7 +130,7 @@ export function start(api) {
     const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
     const problems = call.tone === 'warn' && call.problems.length ? `<ul class="probs">${call.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
     const term = story.term
-      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени (${utcOf(story.term.expires)} UTC)${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `Первый раз отправить в сеть нужно до ${fmt(story.term.lastSend)} по вашему времени (${utcOf(story.term.lastSend)} UTC): позже мультиподпись не примет новый ордер. Подписи к уже отправленному она принимает до конца срока` })
+      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени (${utcOf(story.term.expires)} UTC)${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `Первый раз отправить в сеть нужно до ${fmt(story.term.lastSend)} по вашему времени (${utcOf(story.term.lastSend)} UTC): позже мультиподпись не примет новый ордер, которому не хватает подписей. Подписи к уже отправленному она принимает до конца срока` })
       : '';
     const hash = story.print
       ? `<section class="hash"><div class="hash-h"><h2>${esc(story.print.label)}</h2>${story.print.copy ? copyButton(story.print.hash, 'хэш') : ''}</div>`
