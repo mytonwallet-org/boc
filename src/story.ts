@@ -202,8 +202,8 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   const checks: Check[] = [layout.rawBytes ? { warn: true, text: `не прочитано ${bytesWord(layout.rawBytes)}` } : { ok: true, text: 'файл прочитан целиком' }];
   if (parsed.crcOk === false) checks.push({ warn: true, text: 'контрольная сумма не сошлась' });
   // What Pro flags on a bit is also said in plain view, where most readers stay.
-  for (const w of layout.warnings) if (w.key !== 'raw' && w.key !== 'crc' && layout.told.includes(w.key)) checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
-  if (layout.cut) checks.push({ warn: true, text: 'в файле слишком много путей через общие ячейки: обычный режим мог показать не всё, полная картина в режиме Pro' });
+  for (const w of layout.told) if (w.key !== 'raw' && w.key !== 'crc') checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
+  if (layout.cut) checks.push({ warn: true, text: 'файл слишком велик или запутан для обычного режима: он мог показать не всё, в том числе не все сообщения. Полная картина в режиме Pro' });
   const order = parsed.rootCount === 1 ? multisigStory(layout, found, internals) : undefined;
   if (order) {
     if (external?.to) order.facts.unshift({ label: 'Мультиподпись', value: '', address: external.to });

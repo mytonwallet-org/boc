@@ -97,10 +97,11 @@ export class Reader {
     const text = a.toString();
     return { value: text, short: label ?? `${text.slice(0, 8)}…${text.slice(-4)}`, mono: !label, copy: true };
   }
+  // What follows bits the page could not read is data to it: a format recognised there is shown in Pro and told nowhere.
   rest(name: string, note: string, warnKey: WarnKey = 'raw'): void {
     const bits = this.s.remainingBits;
     if (bits > 0) this.take(name, (s) => s.skip(bits), () => ({ value: 'не разобрано', raw: true, warnKey }), note);
-    while (this.s.remainingRefs > 0) this.ref({ kind: 'auto' });
+    while (this.s.remainingRefs > 0) this.ref({ kind: 'auto', data: true });
   }
   // Tries readings in place and rolls back the ones that fail, for data that sits inside an already read cell.
   tryHere<T>(fns: ((r: Reader) => T)[]): T {
@@ -316,7 +317,24 @@ function tryRead(cell: Cell, ctx: Ctx, attempts: Attempt[]): Reading | undefined
 const LAYOUT_FIELDS = new Set(['op', 'query_id', 'init, body', 'тело', 'split_depth', 'special', 'code', 'data', 'library', 'custom_payload', 'forward_payload']);
 const storyFields = (fields: Field[]): [string, string][] => fields.filter((f) => !f.raw && !LAYOUT_FIELDS.has(f.name)).flatMap((f) => [[f.name, f.value] as [string, string], ...(f.facts ?? [])]);
 
-const inlineBody = (r: Reader) => (r.s.remainingBits >= 32 ? readBody(r) : (r.rest('тело', NOTES.raw), undefined));
+// A body that fails to read must not take the message down with it: who gets how much is in the header, which did read.
+const inlineBody = (r: Reader): string | undefined => {
+  if (r.s.remainingBits < 32) {
+    r.rest('тело', NOTES.raw);
+    return undefined;
+  }
+  return r.tryHere([
+    (x) => {
+      const op = readBody(x);
+      if (x.s.remainingBits) throw new Error('bits left past the command');
+      return op;
+    },
+    (x) => {
+      x.rest('тело', NOTES.raw);
+      return UNREAD_BODY;
+    },
+  ]);
+};
 
 function readMessage(r: Reader, multisig = false, mode?: number): Reading {
   const tag = r.s.preloadUint(2);
@@ -682,8 +700,8 @@ export type Layout = {
   nodes: Node[]; roots: number[]; warnings: { key: WarnKey; text: string; targets: { node: number; label: string }[] }[];
   marks: [number, number, string][]; size: string; hex: string; rawBytes: number; firstMessage?: number; found: Found[]; rootTitle: string;
   // The warnings that follow from what the file itself does, apart from those of formats recognised inside payload data.
-  told: WarnKey[];
-  // The plain view stopped following references: the file has more paths through shared cells than it is worth walking.
+  told: { key: WarnKey; text: string }[];
+  // The plain view lost part of what the file holds: more paths through shared cells, or more findings, than it keeps.
   cut: boolean;
 };
 
@@ -822,7 +840,9 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
       const childRole: Role = refs[i] ?? { kind: 'auto' };
       const child = tell(parsed.cells[index], childRole);
       if (childRole.kind === 'body' && childRole.message?.kind === 'message' && child.body) Object.assign(childRole.message, child.body);
-      out.found.push(...child.found.slice(0, Math.max(0, MAX_FOUND - out.found.length)));
+      const room = Math.max(0, MAX_FOUND - out.found.length);
+      if (child.found.length > room) cut = true;
+      out.found.push(...child.found.slice(0, room));
       child.warns.forEach((w) => out.warns.add(w));
     });
     return out;
@@ -835,7 +855,9 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
   const toldWarns = new Set<WarnKey>();
   for (const [info, role] of tops) {
     const part = tell(info, role);
-    ctx.found.push(...part.found.slice(0, Math.max(0, MAX_FOUND - ctx.found.length)));
+    const room = Math.max(0, MAX_FOUND - ctx.found.length);
+    if (part.found.length > room) cut = true;
+    ctx.found.push(...part.found.slice(0, room));
     part.warns.forEach((w) => toldWarns.add(w));
   }
   const leaves = nodes.filter((n) => n.leaf).sort((a, b) => a.b0 - b.b0);
@@ -865,7 +887,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     firstMessage,
     found: ctx.found,
     rootTitle,
-    told: [...toldWarns],
+    told: WARNING_ORDER.filter((key) => toldWarns.has(key)).map((key) => ({ key, text: texts[key] })),
     cut,
   };
 }

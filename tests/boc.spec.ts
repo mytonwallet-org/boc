@@ -282,6 +282,38 @@ describe('commands are never mistaken for one another', () => {
     expect(v.rawBytes).toBeGreaterThan(0);
   });
 
+  it('a message whose inline body fails to read still shows whom it pays and how much', () => {
+    const body = beginCell().storeUint(0x5e517f36, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeUint(0, 2).storeBit(0);
+    const message = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1.23456789'), body: body.endCell() }))).endCell();
+    expect(message.refs.length).toBe(0);
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(message).endCell());
+    expect(v.story.actions.map((a) => [a.title, a.to.address, a.amount])).toEqual([['Сообщение с неразобранным телом', POOL.toString(), ton(toNano('1.23456789'))]]);
+    expect(v.rawBytes).toBeGreaterThan(0);
+  });
+
+  it('a message found in the references of an inline forward payload is data, the same as in a payload by reference', () => {
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).storeCoins(5n).storeAddress(OWNER).storeAddress(POOL).storeBit(0).storeCoins(0n).storeBit(0)
+      .storeUint(0xdeadbeef, 32).storeRef(roleMessage).endCell();
+    const v = view(walletV4(1, [send(body)]));
+    expect(v.story.actions.map((a) => a.title)).toEqual(['Перевод jetton']);
+  });
+
+  it('code that is both the init of one message and the after_upgrade of another keeps the warning of each in plain view', () => {
+    const code = beginCell().storeUint(0xff00, 16).endCell();
+    const withInit = beginCell().store(storeMessageRelaxed(internal({ to: OWNER, value: toNano('1'), init: { code, data: beginCell().endCell() } }))).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(withInit).storeUint(3, 8).storeRef(send(upgradeWith(code))).endCell());
+    expect(v.story.checks.map((c) => c.text).join(' | ')).toMatch(/выполнит код из этого сообщения/);
+  });
+
+  it('a file with more findings than the plain view keeps says its list is not complete', () => {
+    const many = Array.from({ length: 4 }, (_, i) => beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: BigInt(i + 1) }))).endCell());
+    let pack = beginCell().storeRef(many[0]).storeRef(many[1]).storeRef(many[2]).storeRef(many[3]).endCell();
+    for (let i = 0; i < 5; i++) pack = beginCell().storeRef(pack).storeRef(pack).storeRef(pack).storeRef(pack).endCell();
+    const v = view(pack);
+    expect(v.found.length).toBe(1024);
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё, в том числе не все сообщения/) });
+  });
+
   it('the time a governor change is asked for keeps its seconds and is not promised to be accepted', () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-01T00:00:00Z'));
     const at = 1800000059;
@@ -342,7 +374,7 @@ describe('crafted files', () => {
     const v = view(beginCell().storeBits(code.bits).storeRef(node).endCell());
     expect(Date.now() - started).toBeLessThan(3000);
     expect(v.nodes.some((n) => /DICTPUSHCONST 19/.test(n.label))).toBe(true);
-    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/обычный режим мог показать не всё/) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё/) });
   });
 });
 
