@@ -2,7 +2,7 @@ import { Address, Cell, Dictionary } from '@ton/core';
 import { BocFile, parseFile } from './bocFile';
 import { Extension, Found, Layout, Node, Role, UNREAD_BODY, buildLayout } from './layout';
 import { MultisigV2Op, V1_NEW_QUERY_CUTOFF } from './ops';
-import { bytesWord, cellsWord, local, messagesWord, plural, proseLinks, sendModeText, shortAddress, ton, utc } from './words';
+import { bytesWord, cellsWord, local, messagesWord, plural, sendModeText, shortAddress, ton, utc } from './words';
 
 // A row names one thing the file sets. An address row carries a name for it as value and the address itself apart.
 export type Row = { label: string; value: string; address?: string; hash?: string; ok?: boolean; warn?: boolean; note?: string };
@@ -12,9 +12,10 @@ export type Verdict = { tone: 'ok' | 'warn' | 'draft' | 'info'; title: string; n
 export type Story = {
   verdict: Verdict; plain: string; actions: Action[]; checks: Check[]; print?: { label: string; hash: string; why: string; copy: boolean };
   term?: { expires: number; lastSend: number }; facts: Row[]; fileTitle?: string;
-  // Short forms of addresses in the plain sentence, each with the address it stands for.
-  links?: [string, string][];
+  // The plain sentence in pieces: an address the page read from a field is told apart from text, which may quote the file.
+  said?: Seg[];
 };
+export type Seg = string | { address: string; short: string };
 export type ViewSet = Layout & { story: Story; summary: string; label: string; clock: null; select: number; problems: string[]; multisig: boolean };
 
 const short = (a?: string) => (a ? shortAddress(a) : 'не задан');
@@ -35,11 +36,11 @@ const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join
 const digits = (v = '') => v.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const isSet = (v?: string) => Boolean(v && isAddress(v));
 
-type Told = Action & { part: string; mentions: (string | undefined)[] };
+type Told = Action & { part: Seg[] };
 
 // Commands of the standard liquid staking pool, told by what they change rather than by their op name.
 // An op alone proves neither its arguments nor what the recipient is, so a command is told only once its fields were read, and of "the recipient".
-function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount' | 'mentions'> | undefined {
+function poolCommand(m: MessageFound): (Omit<Told, 'to' | 'amount' | 'part'> & { part: string }) | undefined {
   const f = (name: string) => fieldOf(m, name);
   const read = (...names: string[]) => names.every((name) => f(name) !== undefined);
   switch (m.op) {
@@ -110,28 +111,28 @@ export function messageStory(m: MessageFound): Told {
   const jetton = op === 'jetton transfer' && fieldOf(m, 'amount') !== undefined && fieldOf(m, 'destination') !== undefined;
   const nft = op === 'nft transfer' && fieldOf(m, 'new_owner') !== undefined;
   const rows: Row[] = [];
-  const to: Row = { label: jetton ? 'Jetton-кошелёк отправителя' : nft ? 'NFT' : 'Получатель', value: '', address: m.to };
+  const to = addressRow(jetton ? 'Jetton-кошелёк отправителя' : nft ? 'NFT' : 'Получатель', m.to);
   const mode: Row[] = m.mode === undefined ? [] : [{
     label: 'Режим отправки', value: sendModeText(m.mode), warn: (m.mode & (128 | 32)) !== 0,
     note: [m.mode & 128 ? 'сумма в сообщении не важна' : '', m.mode & 32 ? 'аккаунт отправителя будет удалён, если баланс станет нулевым' : ''].filter(Boolean).join('; ') || undefined,
   }];
-  if (op === UNREAD_BODY) return { title: 'Сообщение с неразобранным телом', to, amount: amountOf(m), rows: mode, part: `${amountOf(m)} на ${short(m.to)}, ${UNREAD_BODY}`, mentions: [m.to] };
+  if (op === UNREAD_BODY) return { title: 'Сообщение с неразобранным телом', to, amount: amountOf(m), rows: mode, part: [`${amountOf(m)} на `, at(m.to), `, ${UNREAD_BODY}`] };
   const text = fieldOf(m, 'комментарий') ?? (op.startsWith('комментарий') ? quoted(op) : undefined);
   if (jetton || nft) {
     const owner = fieldOf(m, jetton ? 'destination' : 'new_owner');
     if (jetton) rows.push({ label: 'Jetton', value: `${digits(fieldOf(m, 'amount'))} мин. единиц`, note: 'decimals jetton в файле нет, поэтому сумма в минимальных единицах' });
-    rows.push({ label: 'Новый владелец', value: '', address: owner });
+    rows.push(addressRow('Новый владелец', owner));
     const back = fieldOf(m, 'response_destination');
-    if (back && back !== 'не задан') rows.push({ label: 'Остаток TON вернётся', value: '', address: back });
+    if (isSet(back)) rows.push(addressRow('Остаток TON вернётся', back));
     const forward = fieldOf(m, 'forward_ton_amount') ?? fieldOf(m, 'forward_amount');
     if (forward) rows.push({ label: 'Уведомление владельцу', value: forward });
     if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
     rows.push({ label: 'Приложено TON', value: amountOf(m), note: 'из них уведомление владельцу и комиссии; сколько уйдёт на комиссии, в файле нет' }, ...mode);
     const what = jetton ? `${digits(fieldOf(m, 'amount'))} мин. единиц jetton` : 'NFT';
-    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, приложено ${amountOf(m)}`, mentions: [owner] };
+    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: [`перевод ${what} владельцу `, at(owner), `, приложено ${amountOf(m)}`] };
   }
   const pool = poolCommand(m);
-  if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: `${amountOf(m)} на ${short(m.to)}: ${pool.part}`, mentions: [m.to] };
+  if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: [`${amountOf(m)} на `, at(m.to), `: ${pool.part}`] };
   rows.push(...mode);
   if (op && !op.startsWith('комментарий')) {
     for (const [k, v] of m.fields ?? []) if (!STANDARD_ROWS.has(k)) rows.push(isAddress(v) ? { label: k, value: '', address: v } : { label: k, value: v });
@@ -139,13 +140,17 @@ export function messageStory(m: MessageFound): Told {
   if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
   return {
     title: op ? (op.startsWith('комментарий') ? 'Перевод с комментарием' : `Команда ${op}`) : 'Перевод TON', to, amount: amountOf(m), rows,
-    part: `${amountOf(m)} на ${short(m.to)}, ${what(m)}`, mentions: [m.to],
+    part: [`${amountOf(m)} на `, at(m.to), `, ${what(m)}`],
   };
 }
 
 const told = (internals: MessageFound[]) => internals.map(messageStory);
-const strip = ({ part, mentions, ...action }: Told): Action => action;
-const linksOf = (...addresses: (string | undefined)[]) => proseLinks(addresses.filter((a) => a && isAddress(a)));
+const strip = ({ part, ...action }: Told): Action => action;
+const at = (a?: string): Seg => (a && isAddress(a) ? { address: a, short: shortAddress(a) } : short(a));
+const textOf = (said: Seg[]) => said.map((p) => (typeof p === 'string' ? p : p.short)).join('');
+const listOf = (parts: Seg[][]): Seg[] => parts.flatMap((p, i) => (i ? ['; ', ...p] : p));
+// A value that is not an address is shown as the text it is and never as something to open in an explorer.
+const addressRow = (label: string, a?: string): Row => (a && isAddress(a) ? { label, value: '', address: a } : { label, value: a || 'не задан' });
 
 const kind = <K extends Found['kind']>(found: Found[], k: K) => found.find((f): f is Extract<Found, { kind: K }> => f.kind === k);
 
@@ -157,7 +162,6 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
   if (!v1 && !v2 && !(layout.rootTitle === 'развилка словаря' || layout.rootTitle.startsWith('действие'))) return undefined;
   const actor = v1 ? 'Мультиподпись v1' : 'Мультиподпись v2';
   const stories = told(internals);
-  const list = stories.map((t) => t.part);
   const actions: Action[] = [];
   if (change) actions.push({ title: 'Мультиподпись сменит своих подписантов', to: { label: 'Получатель', value: 'сама мультиподпись' }, amount: '', rows: [{ label: 'Новый порог', value: String(change.threshold), warn: true }] });
   actions.push(...stories.map(strip));
@@ -182,13 +186,15 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
       hash: v2?.actionsHash ?? layout.nodes.find((n) => n.parent === null && n.kind === 'cell')?.hash ?? '',
       why: 'В него входят все действия ордера: получатели, суммы и команды. Его сверяют с хэшем, который назвал автор ордера.',
     };
+  const said: Seg[] = internals.length || change
+    ? [`${actor} ${[change ? 'сменит подписантов' : '', internals.length ? `отправит ${messagesWord(internals.length)}: ` : ''].filter(Boolean).join(' и ')}`, ...listOf(stories.map((t) => t.part)), '.']
+    : [`${actor}: сообщений в ордере нет.`];
   return {
     verdict: {
       tone: 'info', title: v1 ? (v1.sender !== undefined ? 'Подписанный ордер мультиподписи v1' : 'Ордер мультиподписи v1') : v2?.threshold !== undefined ? 'Ордер мультиподписи v2' : 'Действия ордера мультиподписи v2',
       next: v1 ? 'Сверьте хэш для подписи с тем, что покажет ваш инструмент подписи.' : 'Одобряйте ордер, только если его действия совпадают с этим файлом.', problems: [],
     },
-    plain: internals.length || change ? `${actor} ${[change ? 'сменит подписантов' : '', internals.length ? `отправит ${messagesWord(internals.length)}: ${list.join('; ')}` : ''].filter(Boolean).join(' и ')}.` : `${actor}: сообщений в ордере нет.`,
-    links: linksOf(...stories.flatMap((t) => t.mentions)),
+    plain: textOf(said), said,
     actions, facts, print, checks: [], term: v1 ? { expires: v1.expireAt, lastSend: v1.expireAt - V1_NEW_QUERY_CUTOFF } : undefined,
   };
 }
@@ -205,13 +211,13 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   const first = layout.rootTitle;
   const checks: Check[] = [layout.rawBytes ? { warn: true, text: `не прочитано ${bytesWord(layout.rawBytes)}` } : { ok: true, text: 'файл прочитан целиком' }];
   if (parsed.crcOk === false) checks.push({ warn: true, text: 'контрольная сумма не сошлась' });
-  // What Pro flags on a bit is also said in plain view, where most readers stay.
+  // What the tree flags on a bit is also said in the account of the file, where most readers stay.
   for (const w of layout.told) if (w.key !== 'raw' && w.key !== 'crc') checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
-  if (layout.cut) checks.push({ warn: true, text: 'файл слишком велик или запутан для обычного режима: он мог показать не всё, в том числе не все сообщения. Полная картина в режиме Pro' });
-  if (layout.hidden) checks.push({ warn: true, text: 'внутри данных, которые получатель читает по своим правилам, есть ячейки, похожие на сообщения: обычный режим не считает их отправками, смотрите их в режиме Pro' });
+  if (layout.cut) checks.push({ warn: true, text: 'файл слишком велик или запутан для сводки: она могла показать не всё, в том числе не все сообщения. Полная картина в дереве ячеек' });
+  if (layout.hidden) checks.push({ warn: true, text: 'внутри данных, которые получатель читает по своим правилам, есть ячейки, похожие на сообщения: сводка не считает их отправками, смотрите их в дереве ячеек' });
   const order = parsed.rootCount === 1 ? multisigStory(layout, found, internals) : undefined;
   if (order) {
-    if (external?.to) order.facts.unshift({ label: 'Мультиподпись', value: '', address: external.to });
+    if (external?.to) order.facts.unshift(addressRow('Мультиподпись', external.to));
     return { ...order, checks, multisig: true };
   }
 
@@ -220,10 +226,12 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   let next = '';
   const sends = (count: number) => (count ? `отправит ${messagesWord(count)}` : 'ничего не отправит');
   const stories = told(internals);
-  const list = stories.map((t) => t.part);
+  const list = listOf(stories.map((t) => t.part));
+  const sent = (count: number): Seg[] => [` ${sends(count)}${list.length ? ': ' : ''}`, ...list, '.'];
+  let said: Seg[] | undefined;
   if (parsed.rootCount > 1) {
     title = `Файл с ${parsed.rootCount} корнями`;
-    plain = `В файле ${parsed.rootCount} ${plural(parsed.rootCount, 'корневая ячейка', 'независимые корневые ячейки', 'независимых корневых ячеек')}, всего ${cellsWord(parsed.cellCount)}. Каждый корень разобран отдельно в режиме Pro.`;
+    plain = `В файле ${parsed.rootCount} ${plural(parsed.rootCount, 'корневая ячейка', 'независимые корневые ячейки', 'независимых корневых ячеек')}, всего ${cellsWord(parsed.cellCount)}. Каждый корень разобран отдельно в дереве ячеек.`;
   } else if (exotic && root.isExotic) {
     title = ({ 'merkle proof': 'Доказательство Меркла (merkle proof)', 'merkle update': 'Обновление Меркла (merkle update)' } as Record<string, string>)[exotic.type]
       ?? exotic.type.charAt(0).toUpperCase() + exotic.type.slice(1);
@@ -232,24 +240,25 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
       : 'Особая ячейка: её хэш считается не так, как у обычной.';
   } else if (external && wallet) {
     title = `Внешнее сообщение кошельку ${wallet.version}`;
-    plain = `Кошелёк ${wallet.version} ${short(external.to)} с seqno ${wallet.seqno} ${sends(internals.length)}${list.length ? `: ${list.join('; ')}` : ''}.`;
+    said = [`Кошелёк ${wallet.version} `, at(external.to), ` с seqno ${wallet.seqno}`, ...sent(internals.length)];
     checks.push({ warn: true, text: 'подпись владельца уже стоит: отправить сообщение в сеть может любой, у кого есть файл, пока не прошёл срок и не сменился seqno' });
   } else if (external) {
     title = 'Внешнее сообщение';
-    plain = `Сообщение извне сети контракту ${short(external.to)}${external.op ? `, ${external.op}` : ''}.`;
+    said = ['Сообщение извне сети контракту ', at(external.to), `${external.op ? `, ${external.op}` : ''}.`];
   } else if (wallet) {
     title = `Подписанный запрос кошельку ${wallet.version}`;
-    plain = `Кошелёк ${wallet.version} с seqno ${wallet.seqno} ${sends(internals.length)}${list.length ? `: ${list.join('; ')}` : ''}.`;
+    said = [`Кошелёк ${wallet.version} с seqno ${wallet.seqno}`, ...sent(internals.length)];
     checks.push({ warn: true, text: 'подпись владельца уже стоит: запрос можно отправить кошельку, пока не прошёл срок и не сменился seqno' });
   } else if (first === 'сообщение' && internals[0]) {
     title = 'Внутреннее сообщение';
-    plain = /^(jetton|nft) transfer$/.test(internals[0].op ?? '') ? `${list[0].charAt(0).toUpperCase()}${list[0].slice(1)}.` : `Перевод ${list[0]}.`;
+    const [head, ...rest] = stories[0].part;
+    said = /^(jetton|nft) transfer$/.test(internals[0].op ?? '') && typeof head === 'string' ? [`${head.charAt(0).toUpperCase()}${head.slice(1)}`, ...rest, '.'] : ['Перевод ', ...stories[0].part, '.'];
   } else if (first === 'исходящее сообщение') {
     title = 'Исходящее сообщение контракта';
     plain = 'Контракт записал это сообщение в журнал транзакции, никому его не отправляя.';
   } else if (code && first.includes('код')) {
     title = 'Код контракта';
-    plain = `Код TVM: ${cellsWord(parsed.cellCount)}, разобран на инструкции в режиме Pro.`;
+    plain = `Код TVM: ${cellsWord(parsed.cellCount)}, разобран на инструкции в дереве ячеек.`;
   } else if (first === 'state init') {
     title = 'Код и данные контракта';
     plain = 'State init: код и начальные данные, из которых сеть создаёт контракт и вычисляет его адрес.';
@@ -268,20 +277,19 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
     facts.push({ label: 'Кошелёк', value: `${wallet.version}, wallet_id ${wallet.walletId}` }, { label: 'seqno', value: String(wallet.seqno) });
     facts.push({ label: 'Действует до', value: local(wallet.validUntil), warn: wallet.validUntil * 1000 < Date.now(), note: `${utc(wallet.validUntil)} UTC` });
   }
-  if (external?.to) facts.push({ label: 'Контракт', value: '', address: external.to });
+  if (external?.to) facts.push(addressRow('Контракт', external.to));
   if (first === 'сообщение' && internals[0]?.to && !actions.length) {
-    facts.push({ label: 'Получатель', value: '', address: internals[0].to });
+    facts.push(addressRow('Получатель', internals[0].to));
     if (internals[0].op?.startsWith('комментарий')) facts.push({ label: 'Комментарий', value: quoted(internals[0].op) });
   }
   const proved = root.isExotic && exotic?.type === 'merkle proof' ? root.refs[0] : undefined;
   return {
-    verdict: { tone: 'info', title, next, problems: [] }, plain, actions, checks, facts, multisig: false,
-    links: linksOf(external?.to, ...stories.flatMap((t) => t.mentions)),
+    verdict: { tone: 'info', title, next, problems: [] }, plain: said ? textOf(said) : plain, said, actions, checks, facts, multisig: false,
     print: proved
       ? { label: 'Доказываемый хэш', hash: proved.hash().toString('hex').toUpperCase(), copy: true, why: 'Хэш данных, которые доказывает proof: его сверяют с хэшем в блоке или состоянии сети.' }
       : {
         label: parsed.rootCount > 1 ? 'Хэш первого корня' : 'Хэш корневой ячейки', hash: root.hash().toString('hex').toUpperCase(), copy: true,
-        why: `Хэш ${parsed.rootCount > 1 ? 'первого корня' : 'корня'} этого файла. Другой инструмент, открыв тот же файл, покажет такой же хэш, если прочитал те же данные.${parsed.rootCount > 1 ? ' Хэши остальных корней есть в режиме Pro.' : ''}`,
+        why: `Хэш ${parsed.rootCount > 1 ? 'первого корня' : 'корня'} этого файла. Другой инструмент, открыв тот же файл, покажет такой же хэш, если прочитал те же данные.${parsed.rootCount > 1 ? ' Хэши остальных корней есть в дереве ячеек.' : ''}`,
       },
   };
 }
@@ -336,10 +344,10 @@ export function bestLayout(file: Uint8Array, parsed: BocFile, root: Cell, ext?: 
   return best!;
 }
 
-// The tree hangs under one node for the whole file: selected, it shows the plain account of the file beside its bytes.
+// The tree hangs under one node for the whole file. The page opens on it and shows there the plain account of the file.
 export function underFile(layout: Layout): Pick<Layout, 'nodes' | 'roots'> {
   const id = layout.nodes.length;
-  const file: Node = { id, parent: null, children: layout.roots, kind: 'file', open: true, label: 'Файл', b0: 0, b1: Math.max(0, ...layout.nodes.map((n) => n.b1)) };
+  const file: Node = { id, parent: null, children: layout.roots, kind: 'file', open: true, label: 'Файл', b0: 0, b1: layout.nodes.reduce((end, n) => Math.max(end, n.b1), 0) };
   return { nodes: [...layout.nodes.map((n) => (n.parent === null ? { ...n, parent: id } : n)), file], roots: [id] };
 }
 
@@ -352,6 +360,6 @@ export function buildView(input: Uint8Array, fileName: string, ext?: Extension):
   const top = underFile(layout);
   return {
     ...layout, ...top, story, summary: story.plain, label: fileName, clock: null, problems: [], multisig,
-    select: layout.warnings[0]?.targets[0]?.node ?? top.roots[0],
+    select: top.roots[0],
   };
 }

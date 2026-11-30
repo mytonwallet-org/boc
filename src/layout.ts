@@ -97,7 +97,7 @@ export class Reader {
     const text = a.toString();
     return { value: text, short: label ?? shortAddress(text), mono: !label, copy: true, address: text };
   }
-  // What follows bits the page could not read is data to it: a format recognised there is shown in Pro and told nowhere.
+  // What follows bits the page could not read is data to it: a format recognised there is shown in the tree and told nowhere.
   rest(name: string, note: string, warnKey: WarnKey = 'raw'): void {
     const bits = this.s.remainingBits;
     if (bits > 0) this.take(name, (s) => s.skip(bits), () => ({ value: 'не разобрано', raw: true, warnKey }), note);
@@ -819,7 +819,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
       return out;
     }
     told.set(key, out);
-    // Data the recipient reads by rules of its own: what looks like a message or a command inside it is shown in Pro and told nowhere.
+    // Data the recipient reads by rules of its own: what looks like a message or a command inside it is shown in the tree and told nowhere.
     if (role.kind === 'raw' || (role.kind === 'auto' && role.data)) {
       if (role.kind === 'raw' && role.warn) out.warns.add(role.warn);
       // Leaving it untold must not hide it: the plain view says when such data holds what reads as a message.

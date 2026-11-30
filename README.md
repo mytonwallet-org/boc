@@ -12,7 +12,7 @@ Open https://mytonwallet-org.github.io/boc/, drop a `.boc` file onto it or paste
 - contract code, disassembled down to its methods;
 - exotic cells: merkle proofs and updates, pruned branches, libraries.
 
-Standard mode tells what the file does in plain words. Pro mode shows which bits of the file each value comes from: every bit of the file belongs to exactly one row, and anything the page cannot read is counted and flagged instead of guessed.
+The page opens on a plain account of what the file does. Its tree of fields shows which bits of the file each value comes from: every bit of the file belongs to exactly one row, and anything the page cannot read is counted and flagged instead of guessed.
 
 The page loads nothing from the network: its Content Security Policy is `default-src 'none'`, so files never leave the browser. A saved copy works from disk.
 

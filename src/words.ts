@@ -18,13 +18,6 @@ export const controllersWord = (n: number) => `${['', 'одного', 'двух'
 
 // The cut the wallet app makes in its list of transactions.
 export const shortAddress = (a: string) => (a.length <= 11 ? a : `${a.slice(0, 4)}···${a.slice(-4)}`);
-// Running text links a short form only when it names one address: two that share it stay plain text.
-export function proseLinks(addresses: (string | undefined)[]): [string, string][] {
-  const byShort = new Map<string, Set<string>>();
-  for (const a of addresses) if (a) byShort.set(shortAddress(a), (byShort.get(shortAddress(a)) ?? new Set()).add(a));
-  return [...byShort].filter(([, full]) => full.size === 1).map(([short, full]) => [short, [...full][0]]);
-}
-
 export const ton = (nano: bigint) => `${fromNano(nano).replace('.', ',')} TON`;
 export const utc = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 export const local = (t: number) => `${new Date(t * 1000).toLocaleString('ru-RU', {

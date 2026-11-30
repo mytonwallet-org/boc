@@ -10,20 +10,21 @@
 </style>
 </head>
 <body>
-<div class="app empty" id="app" data-mode="std">
-<header class="bar">
-<div class="file"><span class="fname" id="fname"></span></div>
-<div class="modes" role="group" aria-label="Режим"><button type="button" id="mode-std" data-mode="std">Standard</button><button type="button" id="mode-pro" data-mode="pro">Pro</button></div>
-<span class="muted" id="size"></span>
-<div class="status" id="status"></div>
-<div class="files"><span id="plan"></span><label class="open"><input type="file" id="pick" multiple>Открыть файлы…</label></div>
-</header>
-<div class="body">
+<div class="app empty" id="app">
+<aside class="side">
+<section class="sec sfiles" aria-label="Открытые файлы">
+<div class="ph"><span>Файлы</span><span class="ph-a"><span id="fcount"></span><label class="act" title="Открыть файлы"><input type="file" id="pick" class="pick" multiple aria-label="Открыть файлы"><svg aria-hidden="true" viewBox="0 0 12 12"><path d="M6 1.5v9M1.5 6h9"></path></svg></label></span></div>
 <nav class="rail" id="rail" aria-label="Открытые файлы"></nav>
+</section>
+</aside>
 <div class="view">
+<header class="bar">
+<div class="tab"><span class="fname" id="fname"></span></div>
+<div class="files"><span id="plan"></span></div>
+</header>
 <section class="intro" id="intro">
 <h1>Разбор BOC</h1>
-<p>Перетащите сюда любой файл <span class="mono">.boc</span>, <label class="lnk">откройте его<input type="file" class="pick" multiple></label> или вставьте его запись в base64 или hex сочетанием Ctrl+V или ⌘V. Страница покажет, что в нём: сообщения, кошельки, jetton и NFT, ордера мультиподписи, код контракта. В режиме Pro видно, из каких битов файла взято каждое значение.</p>
+<p>Перетащите сюда любой файл <span class="mono">.boc</span>, <label class="lnk">откройте его<input type="file" class="pick" multiple></label> или вставьте его запись в base64 или hex сочетанием Ctrl+V или ⌘V. Страница покажет, что в нём: сообщения, кошельки, jetton и NFT, ордера мультиподписи, код контракта. По каждому значению видно, из каких битов файла оно взято.</p>
 <p class="error" id="error" hidden></p>
 <p class="muted">Файлы читаются в этом окне и никуда не отправляются: страница ничего не загружает из сети и ничего туда не пишет.</p>
 <p class="cta"><label class="open big"><input type="file" class="pick" multiple>Открыть файлы…</label></p>
@@ -31,21 +32,19 @@
 <p>Страницу можно собрать самому из исходников <span class="mono">github.com/mytonwallet-org/boc</span>: <span class="mono">npm ci &amp;&amp; npm run build</span> соберёт <span class="mono">dist/index.html</span> и напечатает его sha256. Сохранённую страницу можно открыть с диска без сети.</p>
 </section>
 <section class="top"><ul class="warns" id="warnings"></ul></section>
-<section class="std" id="standard" aria-label="Что сделает ордер"></section>
 <div class="main">
 <section class="pane tree" aria-label="Структура файла">
 <div class="ph"><span>Структура</span><label class="tg" for="show-meta"><input type="checkbox" id="show-meta"><span>байты контейнера</span></label></div>
 <div class="rows" id="tree" role="tree" tabindex="0" aria-label="Поля файла"></div>
 </section>
+<section class="pane det" id="details" aria-live="polite" aria-label="Выбранное поле"></section>
 <section class="pane dump" aria-label="Байты файла">
 <div class="ph mono" id="ruler"></div>
 <div class="lines mono" id="dump"></div>
-<div class="dstat" id="dstat"></div>
 </section>
-<section class="pane det" id="details" aria-live="polite" aria-label="Выбранное поле"></section>
 </div>
 </div>
-</div>
+<footer class="sbar"><div class="status" id="status"></div><span id="size"></span><span class="dstat" id="dstat"></span></footer>
 </div>
 <script>
 /*JS*/

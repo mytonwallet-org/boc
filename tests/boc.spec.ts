@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
 import { buildView } from '../src/story';
-import { knownOps, opName, proseLinks, sendModeText, shortAddress, ton } from '../src/words';
+import { knownOps, opName, sendModeText, shortAddress, ton } from '../src/words';
 
 const POOL = new Address(0, Buffer.alloc(32, 0x11));
 const OWNER = new Address(0, Buffer.alloc(32, 0x22));
@@ -266,7 +266,7 @@ describe('commands are never mistaken for one another', () => {
     expect(v.story.actions.map((a) => [a.to.address, a.amount])).toEqual([[POOL.toString(), ton(toNano('0.5'))], [OWNER.toString(), 'весь баланс']]);
   });
 
-  it('a command recognised inside payload data is shown in Pro and told nowhere in plain view', () => {
+  it('a command recognised inside payload data is shown in the tree and told nowhere in the account of the file', () => {
     const lookalike = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(beginCell().storeUint(0xff00, 16).endCell()).endCell();
     const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).storeCoins(5n).storeAddress(OWNER).storeAddress(POOL).storeBit(1).storeRef(lookalike).storeCoins(0n).storeBit(0).endCell();
     const v = view(walletV4(1, [send(body)]));
@@ -320,7 +320,7 @@ describe('commands are never mistaken for one another', () => {
     for (let i = 0; i < 5; i++) pack = beginCell().storeRef(pack).storeRef(pack).storeRef(pack).storeRef(pack).endCell();
     const v = view(pack);
     expect(v.found.length).toBe(1024);
-    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё, в том числе не все сообщения/) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/могла показать не всё, в том числе не все сообщения/) });
   });
 
   it('the time a governor change is asked for keeps its seconds and is not promised to be accepted', () => {
@@ -383,7 +383,7 @@ describe('crafted files', () => {
     const v = view(beginCell().storeBits(code.bits).storeRef(node).endCell());
     expect(Date.now() - started).toBeLessThan(3000);
     expect(v.nodes.some((n) => /DICTPUSHCONST 19/.test(n.label))).toBe(true);
-    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё/) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/могла показать не всё/) });
   });
 });
 
@@ -396,31 +396,41 @@ describe('addresses', () => {
     expect([node.short, node.value, node.address]).toEqual([shortAddress(owner), owner, owner]);
     expect(v.nodes.filter((n) => n.address).every((n) => n.address === n.value)).toBe(true);
   });
-  it('in the plain sentence each short form is tied to its address', () => {
-    expect(v.story.links).toEqual([[shortAddress(owner), owner]]);
-    expect(v.story.plain).toContain(shortAddress(owner));
+  const linked = (x: ReturnType<typeof view>) => (x.story.said ?? []).flatMap((p) => (typeof p === 'string' ? [] : [p]));
+  it('the plain sentence carries each address it names, and reads the same as its text', () => {
+    expect(linked(v)).toEqual([{ address: owner, short: shortAddress(owner) }]);
+    expect(v.story.said!.map((p) => (typeof p === 'string' ? p : p.short)).join('')).toBe(v.story.plain);
     const order = view(v1Order);
-    expect(order.story.links!.length).toBeGreaterThan(0);
-    for (const [short, full] of order.story.links!) expect([order.story.plain.includes(short), shortAddress(full)]).toEqual([true, short]);
+    expect(linked(order).map((p) => p.address)).toEqual([POOL.toString()]);
   });
-  it('two addresses with one short form are linked from the sentence as neither', () => {
-    const twin = `${owner.slice(0, 4)}${'A'.repeat(owner.length - 8)}${owner.slice(-4)}`;
-    expect(proseLinks([owner, twin, POOL.toString()])).toEqual([[shortAddress(POOL.toString()), POOL.toString()]]);
-    expect(proseLinks([owner, owner])).toEqual([[shortAddress(owner), owner]]);
+  it('a comment that quotes the short form of the recipient stays text', () => {
+    const quoting = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: comment(`верните на ${shortAddress(POOL.toString())}`) }))).endCell());
+    expect(quoting.story.plain.split(shortAddress(POOL.toString())).length - 1).toBe(2);
+    expect(linked(quoting)).toEqual([{ address: POOL.toString(), short: shortAddress(POOL.toString()) }]);
+  });
+  it('a field that holds no address is told as text, never as something to open', () => {
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1000000n).storeAddress(null).storeAddress(null).storeBit(0).storeCoins(0n).storeBit(0).endCell();
+    const none = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body }))).endCell());
+    const rows = [...none.story.actions.flatMap((act) => [act.to, ...act.rows]), ...none.story.facts];
+    expect(rows.find((r) => r.label === 'Новый владелец')).toEqual({ label: 'Новый владелец', value: 'не задан' });
+    expect(rows.filter((r) => r.address).map((r) => r.address)).toEqual([POOL.toString()]);
+    expect(linked(none)).toEqual([]);
   });
 });
 
 describe('the node of the whole file', () => {
-  it('holds every root and is what Pro opens on when nothing is flagged', () => {
+  it('holds every root and is what the page opens on', () => {
     const v = view(transfer);
     const file = v.nodes[v.roots[0]];
     expect([v.roots.length, file.kind, file.parent, v.select]).toEqual([1, 'file', null, file.id]);
     expect(file.children.map((id) => v.nodes[id].parent)).toEqual(file.children.map(() => file.id));
     expect([file.b0, file.b1]).toEqual([0, Math.max(...v.nodes.filter((n) => n !== file).map((n) => n.b1))]);
   });
-  it('a flagged field is still opened first', () => {
-    const v = view(beginCell().storeUint(0xdeadbeef, 32).storeUint(0, 7).endCell());
-    expect(v.warnings.length ? v.select === v.warnings[0].targets[0].node : v.select === v.roots[0]).toBe(true);
+  it('is opened first even when a field is flagged, because the account of the file names the flag too', () => {
+    const upgrade = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(beginCell().storeUint(0xff00, 16).endCell()).endCell();
+    const message = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), body: upgrade }))).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(message).endCell());
+    expect([v.warnings.length > 0, v.select]).toEqual([true, v.roots[0]]);
   });
 });
 

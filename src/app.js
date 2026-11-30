@@ -44,7 +44,6 @@ export function start(api) {
     data.story.verdict = { tone: 'warn', title: 'Срок ордера истёк', next: 'Если действие ещё нужно, попросите автора собрать новый ордер.', problems: [] };
     if (data.story.print) data.story.print = { ...data.story.print, copy: false };
     data.marks.push([node.b0, node.b1, 'x']);
-    data.select = node.id;
     return data;
   }
 
@@ -56,7 +55,6 @@ export function start(api) {
   let open;
   let showMeta = false;
   let hoverTimer = 0;
-  let mode = 'std';
   const okIcon = '<svg class="ok" aria-hidden="true" viewBox="0 0 12 10"><path d="M1 5.2 4.3 8.5 11 1.5"></path></svg>';
   const draftIcon = '<svg class="dr" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.6"></circle></svg>';
   const copyIcon = '<svg aria-hidden="true" viewBox="0 0 14 14"><rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.2"></rect><path d="M9.5 2.5V2a.9.9 0 0 0-.9-.9H2.9A.9.9 0 0 0 2 2v5.6c0 .5.4.9.9.9h.6"></path></svg>';
@@ -65,7 +63,9 @@ export function start(api) {
   const explorer = (address) => `https://tonscan.org/address/${encodeURIComponent(address)}`;
   // The tree is one tab stop, so a link inside a row is reached by pointer only; the same link in the details pane takes focus.
   const explorerLink = (address, cls, focusable) => `<a class="${cls}" href="${explorer(address)}" target="_blank" rel="noopener noreferrer"${focusable ? '' : ' tabindex="-1"'} aria-label="Открыть адрес в Tonscan" title="Открыть в Tonscan">${linkIcon}</a>`;
-  const prose = (text, links) => (links || []).reduce((html, [short, address]) => html.split(esc(short)).join(`<a class="pa" href="${explorer(address)}" target="_blank" rel="noopener noreferrer" title="${esc(address)} · открыть в Tonscan">${esc(short)}${linkIcon}</a>`), esc(text));
+  // An address in the sentence is a link only where the sentence was built from an address; text taken from the file stays text.
+  const prose = (story) => (story.said || [story.plain]).map((part) => (typeof part === 'string' ? esc(part)
+    : `<a class="pa" href="${explorer(part.address)}" target="_blank" rel="noopener noreferrer" title="${esc(part.address)} · открыть в Tonscan">${esc(part.short)}${linkIcon}</a>`)).join('');
 
   const hidden = (node) => node.meta && !showMeta;
   const parentOf = (node) => (node.parent === null ? null : nodes[node.parent]);
@@ -107,7 +107,7 @@ export function start(api) {
     const first = Math.floor(node.b0 / 8);
     const last = Math.ceil(node.b1 / 8) - 1;
     const count = last - first + 1;
-    return `${hex4(first)}${last > first ? `–${hex4(last)}` : ''} · ${count} ${plural(count, 'байт', 'байта', 'байт')}`;
+    return `${hex4(first)}${last > first ? `–${hex4(last)}` : ''} · ${count}\u00a0${plural(count, 'байт', 'байта', 'байт')}`;
   };
 
   const infoIcon = '<svg class="in-ic" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5"></circle><path d="M6 5.2V8.6"></path><circle class="dot" cx="6" cy="3.5" r=".7"></circle></svg>';
@@ -125,7 +125,7 @@ export function start(api) {
   // Groups are spaced by margin, not by characters, so a hand selection copies the value intact.
   const groups = (text, size) => text.match(new RegExp(`.{1,${size}}`, 'g')).map((part) => `<span class="g4">${esc(part)}</span>`).join('<wbr>');
   const copyButton = (value, what) => `<button type="button" class="cpi" data-copy="${esc(value)}" aria-label="Скопировать ${esc(what)}" title="Скопировать">${copyIcon}</button>`;
-  function summary(inPane) {
+  function summary() {
     const story = set.story;
     const call = story.verdict;
     const mark = (item) => (item.warn ? warnIcon : item.ok ? okIcon : '');
@@ -146,36 +146,12 @@ export function start(api) {
       : `<ul class="checks">${story.checks.map((c) => `<li class="${c.warn ? 'warn' : ''}">${mark(c)}${esc(c.text)}</li>`).join('')}</ul>`;
     const acts = story.actions.map((act, i) => `<li><h2>${story.actions.length > 1 ? `<span class="num">${i + 1}</span>` : ''}${esc(act.title)}</h2>`
       + kv(act.to) + (act.amount ? kv({ label: 'Сумма', value: act.amount }) : '') + act.rows.map(kv).join('') + '</li>').join('');
-    return `<div class="verdict tone-${call.tone}"><h1>${toneIcon(call.tone)}<span>${esc(call.title)}</span></h1>${story.fileTitle ? `<p class="ftitle">${esc(story.fileTitle)}</p>` : ''}<p class="plain">${prose(story.plain, story.links)}</p>${problems}${call.next ? `<p class="next">${esc(call.next)}</p>` : ''}</div>`
+    return `<div class="verdict tone-${call.tone}"><h1>${toneIcon(call.tone)}<span>${esc(call.title)}</span></h1>${story.fileTitle ? `<p class="ftitle">${esc(story.fileTitle)}</p>` : ''}<p class="plain">${prose(story)}</p>${problems}${call.next ? `<p class="next">${esc(call.next)}</p>` : ''}</div>`
       + hash
       + (term || story.facts.length ? `<div class="meta">${term}${story.facts.map(kv).join('')}</div>` : '')
       + `<ol class="acts">${acts}</ol>`
-      + `<p class="foot">Страница читает, о чём сообщения просят получателя; выполнит ли он просьбу, зависит от его кода и состояния. Перепроверить: ${inPane ? 'дерево слева показывает' : 'режим Pro показывает'}, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p>`;
+      + `<p class="foot">Страница читает, о чём сообщения просят получателя; выполнит ли он просьбу, зависит от его кода и состояния. Перепроверить: дерево полей показывает, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p>`;
   }
-  function renderStandard() {
-    el('standard').innerHTML = `<div class="col">${summary(false)}</div>`;
-  }
-
-  // The two modes are independent views of one file: switching keeps each one's own scroll and selection.
-  let stdScroll = [0, 0];
-  function setMode(next) {
-    if (mode === 'std' && next === 'pro') stdScroll = [el('standard').scrollTop, window.scrollY];
-    mode = next;
-    el('app').dataset.mode = mode;
-    try { window.history.replaceState(null, '', mode === 'pro' ? '#pro' : '#standard'); } catch (error) { /* the frame may refuse history changes */ }
-    el('mode-std').setAttribute('aria-pressed', String(mode === 'std'));
-    el('mode-pro').setAttribute('aria-pressed', String(mode === 'pro'));
-    if (!set) return;
-    if (mode === 'pro') {
-      render();
-      const row = narrow.matches && el(`row-${rowOf(nodes[selected]).id}`);
-      if (row) row.scrollIntoView({ block: 'center' });
-      return;
-    }
-    el('standard').scrollTop = stdScroll[0];
-    if (narrow.matches) window.scrollTo(0, stdScroll[1]);
-  }
-
   function renderTree() {
     const row = rowOf(nodes[selected]);
     el('tree').innerHTML = visible().map((node) => {
@@ -187,7 +163,7 @@ export function start(api) {
       const classes = ['r', `k-${node.kind}`, node.meta ? 'meta' : '', node.warn !== undefined ? 'warn' : '', node === row ? 'on' : ''].filter(Boolean).join(' ');
       const toggle = kids ? `<button type="button" class="tw" tabindex="-1" data-toggle="${node.id}" aria-expanded="${isOpen}" aria-label="${isOpen ? 'Свернуть' : 'Развернуть'}">${chevron}</button>` : '<span class="sp"></span>';
       const text = node.kind === 'file' ? set.story.verdict.title : node.short || node.value || '';
-      const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}"><span class="rt">${esc(text)}</span>${node.address ? explorerLink(node.address, 'xl', false) : ''}</span>`;
+      const value = node.kind === 'op' && !node.value ? `<span class="rv mono hx">${esc(node.hex)}</span>` : `<span class="rv${node.mono && node.kind !== 'op' ? ' mono' : ''}" title="${esc(node.value || '')}"><span class="rt">${node.address ? esc(text).replace('···', '<i class="dd">···</i>') : esc(text)}</span>${node.address ? explorerLink(node.address, 'xl', false) : ''}</span>`;
       return `<div class="${classes}" role="treeitem" id="row-${node.id}" data-id="${node.id}" aria-selected="${node === row}"${kids ? ` aria-expanded="${isOpen}"` : ''} style="--d: ${depth}">`
         + `<span class="gt">${node.warn !== undefined ? warnIcon : ''}</span>`
         + `<span class="rl"${guides ? ` style="background: ${guides}"` : ''}>${toggle}<span class="nm${node.mono ? ' mono' : ''}">${esc(node.label)}</span>${inside ? `<span class="cnt">${warnIcon}${inside}</span>` : ''}</span>${value}</div>`;
@@ -261,8 +237,9 @@ export function start(api) {
     const size = node.b1 - node.b0;
     const value = node.value;
     const folded = el('details').classList.contains('min');
+    el('details').classList.toggle('whole', node.kind === 'file');
     if (node.kind === 'file') {
-      el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button><div class="sum">${summary(true)}</div>`;
+      el('details').innerHTML = `<div class="sum">${summary()}</div>`;
       el('details').scrollTop = 0;
       return;
     }
@@ -280,7 +257,7 @@ export function start(api) {
     el('details').innerHTML = `<button type="button" class="fold" id="sheet" aria-expanded="${!folded}">${folded ? 'Показать' : 'Свернуть'}</button>`
       + `${trail ? `<div class="crumb">${trail}</div>` : ''}`
       + `<h2${node.mono && node.kind === 'op' ? ' class="mono"' : ''}>${esc(node.label)}</h2>`
-      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${esc(value)}${node.address ? explorerLink(node.address, 'xl', true) : ''}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
+      + (value ? `<div class="dv"><span${node.mono && node.kind !== 'op' ? ' class="mono"' : ''}>${node.address ? `${esc(value.slice(0, -4))}<span class="nb">${esc(value.slice(-4))}${explorerLink(node.address, 'xl', true)}</span>` : esc(value)}</span>${node.copy ? `<button type="button" class="cp" data-copy="${esc(node.value)}">Скопировать</button>` : ''}</div>` : '')
       + (node.warn !== undefined ? `<div class="dw">${warnIcon}<span>${esc(node.raw ? 'Страница не знает формат этих данных' : set.warnings[node.warn].text)}</span></div>` : '')
       + (node.note && node.warn === undefined ? `<p class="dn">${esc(node.note)}</p>` : '')
       + `<dl class="loc">${rows.join('')}</dl>`
@@ -341,8 +318,16 @@ export function start(api) {
     render();
   }
 
+  function clear() {
+    set = undefined;
+    nodes = [];
+    leaves = [];
+    nibbles = [];
+    el('app').classList.add('empty');
+    ['tree', 'dump', 'ruler', 'details', 'warnings', 'status', 'size', 'dstat'].forEach((id) => { el(id).textContent = ''; });
+  }
   function show(data) {
-    set = prepare(data);
+    set = data;
     el('app').classList.remove('empty');
     nodes = set.nodes;
     leaves = nodes.filter((node) => node.leaf);
@@ -353,7 +338,6 @@ export function start(api) {
     path(nodes[selected]).forEach((at) => { if (at.id !== selected) open.add(at.id); });
     buildDump();
     renderTop();
-    renderStandard();
     render();
   }
 
@@ -366,6 +350,7 @@ export function start(api) {
     if (event.detail === 2 && nodes[id].children.some((child) => !hidden(nodes[child]))) toggle(id); else select(id);
   });
   el('tree').addEventListener('keydown', (event) => {
+    if (!set) return;
     const list = visible();
     const node = rowOf(nodes[selected]);
     const at = list.indexOf(node);
@@ -452,8 +437,6 @@ export function start(api) {
       try { navigator.clipboard.writeText(copy.dataset.copy).then(() => label('Скопировано'), fallback); } catch (error) { fallback(); }
       return;
     }
-    const switcher = event.target.closest('button[data-mode]');
-    if (switcher) { setMode(switcher.dataset.mode); return; }
     const go = event.target.closest('[data-go]');
     if (go) { select(Number(go.dataset.go), true); el('tree').focus({ preventScroll: true }); return; }
     const sheet = event.target.closest('#sheet');
@@ -464,13 +447,19 @@ export function start(api) {
   });
 
   const closeIcon = '<svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2 2 8"></path></svg>';
+  // The open file is held by identity, so reordering the list or closing a neighbour never changes which file is on screen.
   let files = [];
-  let current = 0;
+  let current = null;
+  let shown = null;
   let plan = null;
+  const NO_PLAN = {};
   function rebuild() {
+    const against = plan || NO_PLAN;
     files.forEach((f) => {
+      if (f.against === against) return;
+      f.against = against;
       try {
-        f.view = api.build(f.bytes, f.name, plan || undefined);
+        f.view = prepare(api.build(f.bytes, f.name, plan || undefined));
         f.error = null;
       } catch (error) {
         f.view = null;
@@ -483,11 +472,13 @@ export function start(api) {
       ? `<span class="muted">План</span> <span class="mono">${esc(plan.name)}</span><button type="button" class="drop" id="drop-plan" aria-label="Убрать план" title="Убрать план">${closeIcon}</button>`
       : api.readPlan && files.some((f) => f.view && f.view.multisig) ? '<span class="muted">План не загружен</span>' : '';
     el('app').classList.toggle('many', files.length > 0);
-    el('rail').innerHTML = files.length ? `<div class="ph"><span>Файлы</span><span>${files.length}</span></div><div class="fl">${files.map((f, i) => {
-      const tone = f.view ? f.view.story.verdict.tone : 'warn';
-      return `<div class="fi${i === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${i === current}">${toneIcon(tone)}<span class="fn mono">${esc(f.name)}</span></button>`
+    el('fcount').textContent = files.length || '';
+    el('rail').innerHTML = files.map((f, i) => {
+      // A file is marked only when its mark says something: a verdict, or a warning inside it.
+      const tone = !f.view || f.view.warnings.length ? 'warn' : f.view.story.verdict.tone;
+      return `<div class="fi${f === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${f === current}"><span class="fm">${tone === 'info' ? '' : toneIcon(tone)}</span><span class="fn mono">${esc(f.name)}</span></button>`
         + `<button type="button" class="fx" data-close="${i}" aria-label="Убрать ${esc(f.name)} из списка" title="Убрать из списка">${closeIcon}</button></div>`;
-    }).join('')}</div>` : '';
+    }).join('');
   }
   let planError = '';
   // A refusal written by this page is already Russian; anything else came from a library and is shown under a plain heading.
@@ -497,24 +488,19 @@ export function start(api) {
   function refresh() {
     renderRail();
     if (planError) el('plan').innerHTML = `${warnIcon} <span>${esc(planError)}</span>`;
-    const f = files[current];
+    const f = current;
     const fname = el('fname');
-    if (!f) {
-      el('app').classList.add('empty');
-      el('error').hidden = true;
-      fname.textContent = '';
+    fname.textContent = f && f.view ? f.name : '';
+    fname.classList.toggle('mono', Boolean(f && !f.pasted));
+    el('error').hidden = !f || Boolean(f.view);
+    if (f && f.view) {
+      if (shown !== f.view) show(f.view);
+      shown = f.view;
       return;
     }
-    fname.textContent = f.view ? f.name : '';
-    fname.classList.toggle('mono', !f.pasted);
-    if (f.view) {
-      el('error').hidden = true;
-      show(f.view);
-      return;
-    }
-    el('app').classList.add('empty');
-    el('error').hidden = false;
-    el('error').innerHTML = failure(f);
+    shown = null;
+    clear();
+    if (f) el('error').innerHTML = failure(f);
   }
   const looksLikePlan = (name, bytes) => Boolean(api.readPlan) && (/\.json$/i.test(name) || new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^﻿/, '').trimStart().startsWith('{'));
   async function take(list) {
@@ -534,7 +520,7 @@ export function start(api) {
     const known = plan && api.planFiles ? api.planFiles(plan.value) : [];
     const rank = (name) => (known.indexOf(name) < 0 ? known.length : known.indexOf(name));
     files = [...files.filter((f) => !fresh.has(f.name)), ...orders].sort((x, y) => rank(x.name) - rank(y.name) || x.name.localeCompare(y.name));
-    if (orders.length) current = files.findIndex((f) => fresh.has(f.name));
+    if (orders.length) current = files.find((f) => fresh.has(f.name));
     rebuild();
     refresh();
   }
@@ -557,19 +543,19 @@ export function start(api) {
     const close = event.target.closest('[data-close]');
     if (close) {
       const at = Number(close.dataset.close);
-      files.splice(at, 1);
-      current = Math.max(0, Math.min(at < current ? current - 1 : current, files.length - 1));
+      const [gone] = files.splice(at, 1);
+      if (gone === current) current = files[Math.min(at, files.length - 1)] || null;
       refresh();
       return;
     }
     const item = event.target.closest('[data-file]');
-    if (item) { current = Number(item.dataset.file); refresh(); }
+    if (item) { current = files[Number(item.dataset.file)]; refresh(); }
   });
   el('rail').addEventListener('keydown', (event) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!step || !files.length) return;
     event.preventDefault();
-    current = (current + step + files.length) % files.length;
+    current = files[(files.indexOf(current) + step + files.length) % files.length];
     refresh();
     el('rail').querySelector('.on .fb').focus();
   });
@@ -581,7 +567,5 @@ export function start(api) {
     if (type === 'drop' && event.dataTransfer) take(event.dataTransfer.files);
   }));
   refresh();
-  setMode(window.location.hash === '#pro' ? 'pro' : 'std');
-  window.addEventListener('hashchange', () => setMode(window.location.hash === '#pro' ? 'pro' : 'std'));
   return { take };
 }
