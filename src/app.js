@@ -13,6 +13,7 @@ export function start(api) {
   const chevron = '<svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5"></path></svg>';
   const narrow = window.matchMedia('(max-width: 900px)');
 
+  const utcOf = (t) => new Date(t * 1000).toISOString().slice(11, 16);
   const fmt = (t) => new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const leftWord = (ms) => {
     const days = Math.floor(ms / 86400000);
@@ -103,7 +104,7 @@ export function start(api) {
     return `${hex4(first)}${last > first ? `–${hex4(last)}` : ''} · ${count} ${plural(count, 'байт', 'байта', 'байт')}`;
   };
 
-  const infoIcon = '<svg class="in-ic" aria-hidden="true" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"></rect></svg>';
+  const infoIcon = '<svg class="in-ic" aria-hidden="true" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5"></circle><path d="M6 5.2V8.6"></path><circle class="dot" cx="6" cy="3.5" r=".7"></circle></svg>';
   const toneIcon = (tone) => (tone === 'ok' ? okIcon : tone === 'draft' ? draftIcon : tone === 'info' ? infoIcon : warnIcon);
   function renderTop() {
     el('size').textContent = set.size;
@@ -123,12 +124,12 @@ export function start(api) {
     const call = story.verdict;
     const mark = (item) => (item.warn ? warnIcon : item.ok ? okIcon : '');
     const value = (row) => `<span class="kv-v${row.warn ? ' warn' : ''}"><span class="kv-t">${row.warn ? warnIcon : ''}${esc(row.value)}</span>`
-      + (row.address ? `<span class="addr"><span class="mono">${groups(row.address, 4)}</span>${copyButton(row.address, 'адрес')}</span>` : '')
+      + (row.address ? `<span class="addr"><span class="mono">${esc(row.address)}</span>${copyButton(row.address, 'адрес')}</span>` : '')
       + (row.note ? `<span class="note">${esc(row.note)}</span>` : '') + '</span>';
     const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
     const problems = call.tone === 'warn' && call.problems.length ? `<ul class="probs">${call.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
     const term = story.term
-      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `первую отправку мультиподпись примет до ${fmt(story.term.lastSend)}` })
+      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `${utcOf(story.term.expires)} UTC. Отправить в сеть нужно до ${fmt(story.term.lastSend)} по вашему времени (${utcOf(story.term.lastSend)} UTC): позже мультиподпись ордер не примет` })
       : '';
     const hash = story.print
       ? `<section class="hash"><div class="hash-h"><h2>${esc(story.print.label)}</h2>${story.print.copy ? copyButton(story.print.hash, 'хэш') : ''}</div>`

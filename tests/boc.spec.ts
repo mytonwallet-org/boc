@@ -37,7 +37,7 @@ describe('the page reads any bag of cells', () => {
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([false, 0, 'Внутреннее сообщение', 'info']);
     expect(cellTitles(v)).toEqual(['сообщение', 'команда']);
     expect([field(v, 'op'), field(v, 'amount'), field(v, 'destination')]).toEqual(['jetton transfer', '1000000', OWNER.toString()]);
-    expect(v.story.plain).toBe(`Перевод ${ton(toNano('0.05'))} на ${POOL.toString().slice(0, 6)}…${POOL.toString().slice(-6)}, команда jetton transfer.`);
+    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 6)}…${OWNER.toString().slice(-6)}, на комиссию ${ton(toNano('0.05'))}.`);
   });
 
   it('a text comment reads as the text', () => {
@@ -50,8 +50,8 @@ describe('the page reads any bag of cells', () => {
     const v = view(walletV4(12, [transfer, transfer]));
     expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Внешнее сообщение кошельку v4']);
     expect(v.story.facts).toContainEqual({ label: 'seqno', value: '12' });
-    expect(v.story.actions.map((a) => [a.title, a.amount])).toEqual([['Перевод jetton', ton(toNano('0.05'))], ['Перевод jetton', ton(toNano('0.05'))]]);
-    expect(v.story.verdict.next).toMatch(/отправить это сообщение в сеть может любой/);
+    expect(v.story.actions.map((a) => [a.title, a.rows.find((r) => r.label === 'TON на комиссию')?.value])).toEqual([['Перевод jetton', ton(toNano('0.05'))], ['Перевод jetton', ton(toNano('0.05'))]]);
+    expect(v.story.checks).toContainEqual(expect.objectContaining({ warn: true, text: expect.stringMatching(/отправить сообщение в сеть может любой/) }));
   });
 
   it('a message sent with mode 128 shows the whole balance leaving, not the amount written in it', () => {
@@ -59,7 +59,7 @@ describe('the page reads any bag of cells', () => {
       .storeUint(160, 8).storeRef(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: 0n }))).endCell()).endCell();
     const v = view(beginCell().store(storeMessage(external({ to: OWNER, body: b }))).endCell());
     expect(v.story.actions[0].amount).toBe('весь баланс');
-    expect(v.story.actions[0].rows[0]).toMatchObject({ label: 'Режим отправки', value: '160', warn: true });
+    expect(v.story.actions[0].rows[0]).toMatchObject({ label: 'Режим отправки', value: expect.stringMatching(/^160: весь баланс отправителя/), warn: true });
     expect(v.story.plain).toMatch(/весь баланс на /);
   });
 
@@ -68,7 +68,7 @@ describe('the page reads any bag of cells', () => {
     const rows = v.story.actions[0].rows;
     expect([v.story.actions[0].title, v.story.actions[0].to.label]).toEqual(['Перевод jetton', 'Jetton-кошелёк отправителя']);
     expect(rows.find((r) => r.label === 'Новый владелец')?.address).toBe(OWNER.toString());
-    expect(rows.find((r) => r.label === 'Jetton')?.value).toBe('1000000 мин. единиц');
+    expect(rows.find((r) => r.label === 'Jetton')?.value).toBe('1\u00a0000\u00a0000 мин. единиц');
     expect(rows.find((r) => r.label === 'Комментарий')?.value).toBe('hi');
   });
 
@@ -88,7 +88,7 @@ describe('the page reads any bag of cells', () => {
 
   it('a merkle proof is shown as the special cell it is, with what it proves inside', () => {
     const v = view(convertToMerkleProof(transfer));
-    expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Merkle proof']);
+    expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Доказательство Меркла (merkle proof)']);
     expect(cellTitles(v)).toEqual(['merkle proof', 'сообщение', 'команда']);
   });
 
@@ -125,11 +125,11 @@ describe('orders of the public multisig contracts', () => {
   it('a multisig v1 order names what it sends and the hash its owners sign, with every bit read', () => {
     const v = view(v1Order);
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([true, 0, 'Ордер мультиподписи v1', 'info']);
-    expect(v.story.print).toMatchObject({ label: 'Хэш для подписи', hash: signingHash(0), copy: true });
+    expect(v.story.print).toMatchObject({ label: 'Хэш для подписи при wallet_id 0', hash: signingHash(0), copy: true });
     expect(v.story.term).toEqual({ expires: 1800000000, lastSend: 1800000000 - 3600 });
-    expect(v.story.actions[0].title).toBe('Команда set_roles');
+    expect(v.story.actions[0].title).toBe('Пул сменит governor');
     expect(v.story.actions[0].rows).toContainEqual({ label: 'governor', value: '', address: OWNER.toString() });
-    expect(v.story.actions[0].rows).toContainEqual({ label: 'halter', value: 'не меняется' });
+    expect(v.story.actions[0].rows).toContainEqual({ label: 'Без изменений', value: 'interest manager, halter и approver' });
   });
 
   it('a signed external message to a multisig v1 lists who signed and hashes for its own wallet_id', () => {
@@ -137,7 +137,7 @@ describe('orders of the public multisig contracts', () => {
     const body = beginCell().storeBuffer(Buffer.alloc(64, 4)).storeUint(1, 8).storeMaybeRef(list).storeUint(7, 32).storeSlice(v1Order.beginParse()).endCell();
     const v = view(beginCell().store(storeMessage(external({ to: OWNER, body }))).endCell());
     expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Подписанный ордер мультиподписи v1']);
-    expect(v.story.print?.hash).toBe(signingHash(7));
+    expect(v.story.print).toMatchObject({ label: 'Хэш для подписи при wallet_id 7', hash: signingHash(7) });
     expect(v.story.facts).toContainEqual({ label: 'Подписи', value: 'владельцы № 2' });
   });
 
@@ -151,7 +151,7 @@ describe('orders of the public multisig contracts', () => {
     const v = view(cell);
     expect([v.multisig, v.rawBytes, v.story.verdict.title]).toEqual([true, 0, 'Действия ордера мультиподписи v2']);
     expect(v.story.print).toMatchObject({ label: 'Хэш действий', hash: cell.hash().toString('hex').toUpperCase() });
-    expect(v.story.actions.map((a) => a.title)).toEqual(['Мультиподпись сменит своих подписантов', 'Команда set_roles']);
+    expect(v.story.actions.map((a) => a.title)).toEqual(['Мультиподпись сменит своих подписантов', 'Пул сменит governor']);
   });
 
   it('a new_order message of multisig v2 carries its actions and expiry', () => {
@@ -161,6 +161,28 @@ describe('orders of the public multisig contracts', () => {
     const body = beginCell().storeUint(0xf718510f, 32).storeUint(0, 64).storeUint(9, 256).storeBit(1).storeUint(0, 8).storeUint(1800000000, 48).storeRef(dict).endCell();
     const v = view(body);
     expect([v.rawBytes, v.story.verdict.title, v.story.print?.hash]).toEqual([0, 'Действия ордера мультиподписи v2', dict.hash().toString('hex').toUpperCase()]);
+  });
+});
+
+describe('pool commands in a multisig order', () => {
+  it('two messages that share one body cell both carry its command', () => {
+    const sudoer = beginCell().storeUint(0x79e7c016, 32).storeUint(0, 64).storeAddress(OWNER).endCell();
+    const m = (to: Address) => beginCell().store(storeMessageRelaxed(internal({ to, value: toNano('0.5'), body: sudoer }), { forceRef: true })).endCell();
+    const order = beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(m(POOL)).storeUint(3, 8).storeRef(m(OWNER)).endCell();
+    const v = view(order);
+    expect([v.rawBytes, v.story.actions.map((a) => a.title)]).toEqual([0, ['Получатель сменит sudoer', 'Получатель сменит sudoer']]);
+  });
+
+  it('an upgrade that runs code from the message says so in plain view, with the hash of that code', () => {
+    const code = beginCell().storeUint(0xff00, 16).endCell();
+    const upgrade = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(code).endCell();
+    const order = beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8)
+      .storeRef(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), body: upgrade }))).endCell()).endCell();
+    const v = view(order);
+    const act = v.story.actions[0];
+    expect(act.title).toBe('Получатель выполнит код из сообщения');
+    expect(act.rows.find((r) => r.label === 'Затем выполнит')).toMatchObject({ warn: true, note: expect.stringContaining(code.hash().toString('hex').toUpperCase()) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: 'после обновления контракт выполнит код из этого сообщения' });
   });
 });
 

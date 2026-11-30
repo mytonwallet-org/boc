@@ -24,7 +24,8 @@ export type Found =
   | { kind: 'multisig-v1'; expireAt: number; hashToSign: string; walletId?: number; sender?: number }
   | { kind: 'multisig-v2'; actionsHash: string; expireAt?: number; threshold?: number; executed?: boolean }
   | { kind: 'signature'; owner: number }
-  | { kind: 'signers-change'; threshold: number };
+  | { kind: 'signers-change'; threshold: number }
+  | { kind: 'after-upgrade'; hash: string };
 
 export type Node = {
   id: number; parent: number | null; children: number[]; kind: 'group' | 'field' | 'cell'; label: string; value?: string; short?: string;
@@ -518,6 +519,7 @@ function readCell(role: Role, cell: Cell, ctx: Ctx): Reading {
       return r.done('действие', 'Одно действие кошелька: отправить сообщение.');
     }
     case 'after-upgrade':
+      ctx.found.push({ kind: 'after-upgrade', hash: cell.hash().toString('hex').toUpperCase() });
       return readCodeOrRaw(cell, ctx, { kind: 'code', title: 'after_upgrade', warn: 'after' });
     case 'custom':
       throw new Error(`no reader for ${role.name}`);
@@ -687,6 +689,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
 
   const seen = new Map<number, Node>();
   const foundIn = new Map<number, Found[]>();
+  const bodyIn = new Map<number, Pick<Extract<Found, { kind: 'message' }>, 'op' | 'fields'>>();
   let firstMessage: number | undefined;
   let rootTitle = '';
   function cellNode(info: FileCell, role: Role, parent: Node | null): void {
@@ -696,6 +699,9 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     if (again) {
       // Each repeat replays what the cell holds, so a crafted file of shared cells is capped instead of doubling at every level.
       if (ctx.found.length < MAX_FOUND) ctx.found.push(...(foundIn.get(info.index) ?? []).slice(0, MAX_FOUND - ctx.found.length));
+      // A body several messages share is read once, but each of those messages carries its command.
+      const body = bodyIn.get(info.index);
+      if (body && role.kind === 'body' && role.message?.kind === 'message') Object.assign(role.message, body);
       const node = add(parent, {
         kind: 'cell', label: `Ячейка ${info.index} · повтор`, value: 'та же ячейка, что выше', short: 'та же, что выше',
         b0: again.b0, b1: again.b1, cell: info.index, note: 'Одинаковые ячейки файл хранит один раз, а ссылаются на неё все родители.',
@@ -745,6 +751,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     }
     info.refIndexes.forEach((index, i) => cellNode(parsed.cells[index], reading.refs[i] ?? { kind: 'auto' }, node));
     foundIn.set(info.index, ctx.found.slice(found0));
+    if (role.kind === 'body' && role.message?.kind === 'message') bodyIn.set(info.index, { op: role.message.op, fields: role.message.fields });
   }
   parsed.rootIndexes.forEach((index, r) => cellNode(parsed.cells[index], r === 0 ? rootRole : { kind: 'auto' }, null));
   parsed.cells.forEach((info) => { if (!seen.has(info.index)) cellNode(info, { kind: 'auto' }, null); });
