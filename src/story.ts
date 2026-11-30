@@ -204,6 +204,7 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   // What Pro flags on a bit is also said in plain view, where most readers stay.
   for (const w of layout.told) if (w.key !== 'raw' && w.key !== 'crc') checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
   if (layout.cut) checks.push({ warn: true, text: 'файл слишком велик или запутан для обычного режима: он мог показать не всё, в том числе не все сообщения. Полная картина в режиме Pro' });
+  if (layout.hidden) checks.push({ warn: true, text: 'внутри данных, которые получатель читает по своим правилам, есть ячейки, похожие на сообщения: обычный режим не считает их отправками, смотрите их в режиме Pro' });
   const order = parsed.rootCount === 1 ? multisigStory(layout, found, internals) : undefined;
   if (order) {
     if (external?.to) order.facts.unshift({ label: 'Мультиподпись', value: '', address: external.to });

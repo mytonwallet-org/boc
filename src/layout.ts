@@ -703,6 +703,8 @@ export type Layout = {
   told: { key: WarnKey; text: string }[];
   // The plain view lost part of what the file holds: more paths through shared cells, or more findings, than it keeps.
   cut: boolean;
+  // Data the plain view does not tell holds cells that read as messages.
+  hidden: boolean;
 };
 
 const MAX_FOUND = 1024;
@@ -805,6 +807,7 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
   // A role can carry the path that led to it, as the key prefix of a dictionary does, so the memo alone does not bound the work.
   let budget = parsed.cells.length * 8 + 1024;
   let cut = false;
+  let hidden = false;
   const roleKey = (role: Role) => JSON.stringify(role, (k, v) => (k === 'message' ? undefined : typeof v === 'bigint' ? String(v) : v));
   function tell(info: FileCell, role: Role): Told {
     const key = `${info.index}|${roleKey(role)}`;
@@ -819,6 +822,8 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     // Data the recipient reads by rules of its own: what looks like a message or a command inside it is shown in Pro and told nowhere.
     if (role.kind === 'raw' || (role.kind === 'auto' && role.data)) {
       if (role.kind === 'raw' && role.warn) out.warns.add(role.warn);
+      // Leaving it untold must not hide it: the plain view says when such data holds what reads as a message.
+      if (tell(info, { kind: 'auto' }).found.some((f) => f.kind === 'message')) hidden = true;
       return out;
     }
     const scratch: Ctx = { name, found: [], ext };
@@ -889,5 +894,6 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     rootTitle,
     told: WARNING_ORDER.filter((key) => toldWarns.has(key)).map((key) => ({ key, text: texts[key] })),
     cut,
+    hidden,
   };
 }

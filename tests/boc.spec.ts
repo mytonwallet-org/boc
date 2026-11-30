@@ -296,6 +296,15 @@ describe('commands are never mistaken for one another', () => {
       .storeUint(0xdeadbeef, 32).storeRef(roleMessage).endCell();
     const v = view(walletV4(1, [send(body)]));
     expect(v.story.actions.map((a) => a.title)).toEqual(['Перевод jetton']);
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/есть ячейки, похожие на сообщения/) });
+  });
+
+  it('a message under a command the page does not know is not told as sent, and the plain view says it is there', () => {
+    const body = beginCell().storeUint(0x12345678, 32).storeUint(0, 64).storeRef(roleMessage).endCell();
+    const v = view(walletV4(1, [send(body)]));
+    expect(v.story.actions).toHaveLength(1);
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/есть ячейки, похожие на сообщения/) });
+    expect(view(walletV4(1, [transfer])).story.checks.map((c) => c.text).join(' ')).not.toMatch(/похожие на сообщения/);
   });
 
   it('code that is both the init of one message and the after_upgrade of another keeps the warning of each in plain view', () => {
