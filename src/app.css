@@ -1,5 +1,6 @@
 /* Layout: a fixed-height tool in three panes. Field tree, the selected field explained, the file's bytes. */
 :root{
+color-scheme:light;
 --bg:#ffffff;--fg:#1f2328;--muted:#59636e;--faint:#6e7781;--line:#e3e5e8;
 --hover:#f1f3f5;--hover-band:#e1e4e8;--sel:#dce7fd;--sel-band:#c3d4fb;--sel-edge:#3f6ad8;--link:#1f4fb3;
 --kw:#0033b3;--num:#1750eb;
@@ -7,6 +8,8 @@
 --row:24px;--step:16px;
 }
 html,body{height:100%}
+html{scrollbar-color:var(--hover-band) transparent}
+::selection{background:var(--sel)}
 body{margin:0;background:var(--bg);color:var(--fg);font:400 13px/20px var(--sans)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 :focus-visible{outline:2px solid var(--sel-edge);outline-offset:1px}
@@ -179,6 +182,7 @@ html,body{height:auto}
 .lnk{position:relative;color:var(--link);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .lnk input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .in-ic{flex:none;width:11px;height:11px;fill:none;stroke:var(--fg);stroke-width:1.4}
+.in-ic .dot{fill:var(--fg);stroke:none}
 .app.dragging::after{content:"Отпустите, чтобы открыть";position:fixed;inset:12px;display:grid;place-items:center;border:2px dashed var(--fg);border-radius:12px;background:rgba(255,255,255,.94);font-size:18px;font-weight:600;pointer-events:none}
 
 /* Standard: the verdict, then the hash to compare, then what each message does. One column, nothing boxed. */
@@ -199,8 +203,9 @@ html,body{height:auto}
 .hash h2,.acts h2{margin:0;font-size:13px;line-height:20px;font-weight:600}
 .hash-v{margin-top:6px;font-size:15px;line-height:24px;letter-spacing:.01em}
 .hash-v .g4{margin-right:.6ch}
-.checks{list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px;margin:10px 0 0;padding:0;font-size:13.5px;line-height:20px;color:var(--muted)}
-.checks li{display:flex;align-items:center;gap:6px}
+.checks{list-style:none;display:flex;flex-direction:column;gap:4px;margin:10px 0 0;padding:0;font-size:13.5px;line-height:20px;color:var(--muted)}
+.checks li{display:flex;align-items:flex-start;gap:6px;max-width:72ch}
+.checks li svg{margin-top:5px}
 .checks li.warn{color:var(--fg);font-weight:600}
 .checks .ok{width:11px;height:9px}
 .checks .wi{width:11px;height:10px}
@@ -210,16 +215,16 @@ html,body{height:auto}
 .acts>li{padding:16px 0 16px 28px;border-top:1px solid var(--line)}
 .acts h2{display:flex;gap:8px;margin-bottom:6px;font-size:15px;line-height:24px}
 .num{flex:none;margin-left:-28px;width:20px;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
-.kv{display:grid;grid-template-columns:150px minmax(0,1fr);column-gap:12px;padding:3px 0}
+.kv{display:grid;grid-template-columns:190px minmax(0,1fr);column-gap:12px;padding:3px 0}
 .kv-l{color:var(--muted)}
 .kv-v{display:grid;min-width:0}
 .kv-t{display:flex;align-items:baseline;gap:6px}
 .kv-v.warn .kv-t{font-weight:600}
 .kv-t .wi{width:11px;height:10px}
-.addr{display:flex;align-items:center;gap:4px;min-width:0;color:var(--muted)}
-.addr .mono{font-size:12.5px;line-height:20px;overflow-wrap:anywhere}
-.addr .g4{margin-right:.45ch}
-.note{color:var(--muted);font-size:13.5px;line-height:20px}
+.addr{display:flex;align-items:flex-start;gap:4px;min-width:0;color:var(--fg)}
+.addr .mono{font-size:13px;line-height:20px;word-break:break-all;hyphens:none}
+.addr .g4{margin-right:.45ch;white-space:nowrap}
+.note{color:var(--muted);font-size:13.5px;line-height:20px;overflow-wrap:anywhere}
 .cpi{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:5px;color:var(--muted)}
 .cpi:hover{background:var(--hover);color:var(--fg)}
 .cpi svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.3}
