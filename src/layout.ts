@@ -56,8 +56,8 @@ const NOTES = {
 };
 
 export const WARNING_TEXTS: Record<WarnKey, string> = {
-  data: 'Заменяет все данные пула',
-  code: 'Заменяет весь код пула',
+  data: 'Заменяет все данные получателя',
+  code: 'Заменяет весь код получателя',
   after: 'После обновления контракт выполнит код из этого сообщения',
   extra: 'Сообщение несёт дополнительные валюты',
   init: 'Сообщение несёт код для создания контракта',
@@ -217,7 +217,7 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
       const names = ['data', 'code', 'after_upgrade'].filter((_, i) => f[i]);
       return { value: names.length ? `подняты: ${names.join(', ')}` : 'все три пусты', warnKey: f[0] ? 'data' : f[1] ? 'code' : undefined };
     }, 'Три флага: заменить данные, заменить код, выполнить код после обновления.');
-    if (present[0]) r.ref({ kind: 'raw', title: 'новые данные', note: 'Новое содержимое хранилища пула, заменит текущее целиком.', warn: 'data' });
+    if (present[0]) r.ref({ kind: 'raw', title: 'новые данные', note: 'Новое содержимое хранилища получателя, заменит текущее целиком.', warn: 'data' });
     if (present[1]) r.ref({ kind: 'code', title: 'новый код', warn: 'code' });
     if (present[2]) {
       const after = r.s.clone().loadRef();

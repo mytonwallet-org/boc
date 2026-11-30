@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
 import { buildView } from '../src/story';
-import { knownOps, opName, ton } from '../src/words';
+import { knownOps, opName, sendModeText, ton } from '../src/words';
 
 const POOL = new Address(0, Buffer.alloc(32, 0x11));
 const OWNER = new Address(0, Buffer.alloc(32, 0x22));
@@ -37,7 +37,7 @@ describe('the page reads any bag of cells', () => {
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([false, 0, 'Внутреннее сообщение', 'info']);
     expect(cellTitles(v)).toEqual(['сообщение', 'команда']);
     expect([field(v, 'op'), field(v, 'amount'), field(v, 'destination')]).toEqual(['jetton transfer', '1000000', OWNER.toString()]);
-    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 6)}…${OWNER.toString().slice(-6)}, на комиссию ${ton(toNano('0.05'))}.`);
+    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 6)}…${OWNER.toString().slice(-6)}, приложено ${ton(toNano('0.05'))}.`);
   });
 
   it('a text comment reads as the text', () => {
@@ -50,7 +50,7 @@ describe('the page reads any bag of cells', () => {
     const v = view(walletV4(12, [transfer, transfer]));
     expect([v.rawBytes, v.story.verdict.title]).toEqual([0, 'Внешнее сообщение кошельку v4']);
     expect(v.story.facts).toContainEqual({ label: 'seqno', value: '12' });
-    expect(v.story.actions.map((a) => [a.title, a.rows.find((r) => r.label === 'TON на комиссию')?.value])).toEqual([['Перевод jetton', ton(toNano('0.05'))], ['Перевод jetton', ton(toNano('0.05'))]]);
+    expect(v.story.actions.map((a) => [a.title, a.rows.find((r) => r.label === 'Приложено TON')?.value])).toEqual([['Перевод jetton', ton(toNano('0.05'))], ['Перевод jetton', ton(toNano('0.05'))]]);
     expect(v.story.checks).toContainEqual(expect.objectContaining({ warn: true, text: expect.stringMatching(/отправить сообщение в сеть может любой/) }));
   });
 
@@ -70,6 +70,13 @@ describe('the page reads any bag of cells', () => {
     expect(rows.find((r) => r.label === 'Новый владелец')?.address).toBe(OWNER.toString());
     expect(rows.find((r) => r.label === 'Jetton')?.value).toBe('1\u00a0000\u00a0000 мин. единиц');
     expect(rows.find((r) => r.label === 'Комментарий')?.value).toBe('hi');
+  });
+
+  it('the TON a jetton transfer carries is called attached, not a fee, and flag 2 promises nothing about other messages', () => {
+    const v = view(walletV4(1, [transfer]));
+    expect(v.story.actions[0].rows.map((r) => r.label)).toContain('Приложено TON');
+    expect(JSON.stringify(v.story)).not.toMatch(/на комиссию/);
+    expect(sendModeText(3)).toBe('3: комиссия сверх суммы, если отправить это сообщение не удастся, оно будет пропущено');
   });
 
   it('a wallet v5 external message follows its list of actions', () => {
@@ -126,8 +133,10 @@ describe('orders of the public multisig contracts', () => {
     const v = view(v1Order);
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([true, 0, 'Ордер мультиподписи v1', 'info']);
     expect(v.story.print).toMatchObject({ label: 'Хэш для подписи при wallet_id 0', hash: signingHash(0), copy: true });
+    expect(v.story.print?.why).toMatch(/сравнивать можно только хэши, посчитанные с одним wallet_id/);
+    expect(v.story.print?.why).not.toMatch(/не подделка/);
     expect(v.story.term).toEqual({ expires: 1800000000, lastSend: 1800000000 - 3600 });
-    expect(v.story.actions[0].title).toBe('Пул сменит governor');
+    expect(v.story.actions[0].title).toBe('Получатель сменит governor');
     expect(v.story.actions[0].rows).toContainEqual({ label: 'governor', value: '', address: OWNER.toString() });
     expect(v.story.actions[0].rows).toContainEqual({ label: 'Без изменений', value: 'interest manager, halter и approver' });
   });
@@ -151,7 +160,7 @@ describe('orders of the public multisig contracts', () => {
     const v = view(cell);
     expect([v.multisig, v.rawBytes, v.story.verdict.title]).toEqual([true, 0, 'Действия ордера мультиподписи v2']);
     expect(v.story.print).toMatchObject({ label: 'Хэш действий', hash: cell.hash().toString('hex').toUpperCase() });
-    expect(v.story.actions.map((a) => a.title)).toEqual(['Мультиподпись сменит своих подписантов', 'Пул сменит governor']);
+    expect(v.story.actions.map((a) => a.title)).toEqual(['Мультиподпись сменит своих подписантов', 'Получатель сменит governor']);
   });
 
   it('a new_order message of multisig v2 carries its actions and expiry', () => {
@@ -203,12 +212,42 @@ describe('commands are never mistaken for one another', () => {
     expect([hashesOf(v, 0), hashesOf(v, 1), hashesOf(v, 2)]).toEqual([[], [hex(b)], [hex(a)]]);
   });
 
-  it('code that only passes arguments on to code in a reference shows the hash of both, since sources compile to the inner one', () => {
+  it('code with a reference is checked by the hash of all of it, and the cell it points to is shown beside without being called enough', () => {
     const inner = beginCell().storeUint(0xff00, 16).storeUint(0xf800, 16).endCell();
     const wrapper = beginCell().storeUint(0xff00, 16).storeRef(inner).endCell();
     const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgradeWith(wrapper))).endCell());
     const rows = v.story.actions[0].rows;
-    expect([rows.find((r) => r.label === 'Хэш ячейки с кодом')?.hash, rows.find((r) => r.label === 'Хэш кода по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
+    expect([rows.find((r) => r.label === 'Хэш кода')?.hash, rows.find((r) => r.label === 'Хэш ячейки по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
+    expect(rows.find((r) => r.label === 'Хэш кода')?.note).toMatch(/всё, что выполнится/);
+    expect(rows.find((r) => r.label === 'Затем выполнит')?.note).toMatch(/Сверьте его хэш$/);
+  });
+
+  it('an upgrade that only runs code does not promise that code and data stay as they are', () => {
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgradeWith(beginCell().storeUint(0xff00, 16).endCell()))).endCell());
+    const value = (label: string) => v.story.actions[0].rows.find((r) => r.label === label)?.value;
+    expect([value('Код'), value('Данные')]).toEqual(['сообщение его не заменяет', 'сообщение их не заменяет']);
+    expect(v.story.actions[0].rows.find((r) => r.label === 'Затем выполнит')?.note).toMatch(/может изменить и код, и данные/);
+  });
+
+  it('a pool command whose arguments are missing opens as a bare command instead of being told from its op', () => {
+    for (const op of [0x9971881c, 0x5e517f36, 0x79e7c016, 0x96e7f528]) {
+      const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(beginCell().storeUint(op, 32).endCell())).endCell());
+      expect(v.story.actions[0].title).toBe(`Команда ${opName(op)}`);
+    }
+  });
+
+  it('halt and unhalt are told of the recipient, since a controller takes them as well as the pool', () => {
+    const titles = [0x139a1b4e, 0x7247e7a5].map((op) => view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8)
+      .storeRef(send(beginCell().storeUint(op, 32).storeUint(0, 64).endCell())).endCell()).story.actions[0].title);
+    expect(titles).toEqual(['Получатель остановится', 'Получатель возобновит работу']);
+  });
+
+  it('a pool command opened as a lone message keeps its rows in plain view', () => {
+    const code = beginCell().storeUint(0xff00, 16).endCell();
+    const v = view(send(upgradeWith(code)));
+    expect(v.story.actions).toHaveLength(1);
+    expect(v.story.actions[0].rows.find((r) => r.label === 'Хэш кода')?.hash).toBe(hex(code));
+    expect(view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: comment('hi') }))).endCell()).story.actions).toHaveLength(0);
   });
 
   it('no two operation codes share a name', () => {

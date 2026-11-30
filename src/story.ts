@@ -37,53 +37,60 @@ const fromUtc = (v = '') => Date.parse(`${v.replace(' UTC', '').replace(' ', 'T'
 type Told = Action & { part: string };
 
 // Commands of the standard liquid staking pool, told by what they change rather than by their op name.
+// An op alone proves neither its arguments nor what the recipient is, so a command is told only once its fields were read, and of "the recipient".
 function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
   const f = (name: string) => fieldOf(m, name);
+  const read = (...names: string[]) => names.every((name) => f(name) !== undefined);
   switch (m.op) {
     case 'prepare_governance_migration': {
+      if (!read('governor_update_after')) return undefined;
       const t = fromUtc(f('governor_update_after'));
       return {
-        title: 'Пул запомнит, когда можно сменить governor', part: `разрешит смену governor после ${local(t)}`,
-        rows: [{ label: 'Смена governor разрешена после', value: local(t), note: `${utc(t)} UTC; остальные роли пул меняет без ожидания` }],
+        title: 'Получатель запомнит, когда можно сменить governor', part: `разрешит смену governor после ${local(t)}`,
+        rows: [{ label: 'Смена governor разрешена после', value: local(t), note: `${utc(t)} UTC; остальные роли меняются без ожидания` }],
       };
     }
     case 'set_roles': {
       const roles: [string, string][] = [['governor', 'governor'], ['interest_manager', 'interest manager'], ['halter', 'halter'], ['approver', 'approver']];
+      if (!read(...roles.map(([k]) => k))) return undefined;
       const changed = roles.filter(([k]) => isSet(f(k)));
       const kept = roles.filter(([k]) => !isSet(f(k))).map(([, label]) => label);
       const rows: Row[] = changed.map(([k, label]) => ({ label, value: '', address: f(k) }));
       if (kept.length) rows.push({ label: 'Без изменений', value: join(kept) });
       const who = join(changed.map(([, label]) => label));
-      return { title: changed.length ? `Пул сменит ${who}` : 'Пул не сменит ни одной роли', part: changed.length ? `сменит ${who}` : 'не сменит ни одной роли', rows };
+      return { title: changed.length ? `Получатель сменит ${who}` : 'Получатель не сменит ни одной роли', part: changed.length ? `сменит ${who}` : 'не сменит ни одной роли', rows };
     }
     case 'set_sudoer': {
+      if (!read('sudoer')) return undefined;
       const v = f('sudoer');
       return isSet(v)
         ? { title: 'Получатель сменит sudoer', part: 'сменит sudoer', rows: [{ label: 'Новый sudoer', value: '', address: v }] }
         : { title: 'У получателя не останется sudoer', part: 'снимет роль sudoer', rows: [{ label: 'Новый sudoer', value: 'никто, роль снимается' }] };
     }
     case 'sudo.upgrade': {
+      if (!read('data, code, after_upgrade')) return undefined;
       const afterHash = f('after_upgrade_hash');
-      // The cell an upgrade runs is often a short wrapper that passes its arguments to code in a reference: sources compile to that inner code.
       const inner = (m.fields ?? []).filter(([k]) => k === 'after_upgrade_ref').map(([, v]) => v);
       const raised = (f('data, code, after_upgrade') ?? '').replace(/^подняты: /, '').split(', ');
       const [data, code, after] = ['data', 'code', 'after_upgrade'].map((k) => raised.includes(k));
+      // The flags speak of what the message replaces itself: code it runs afterwards may rewrite both.
       const rows: Row[] = [
-        { label: 'Код', value: code ? 'заменяется' : 'не меняется', warn: code },
-        { label: 'Данные', value: data ? 'заменяются целиком' : 'не меняются', warn: data },
+        { label: 'Код', value: code ? 'заменяется' : after ? 'сообщение его не заменяет' : 'не меняется', warn: code },
+        { label: 'Данные', value: data ? 'заменяются целиком' : after ? 'сообщение их не заменяет' : 'не меняются', warn: data },
         after
-          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: `что делает этот код, страница не знает: сверьте с исходниками ${inner.length ? 'хэш кода по ссылке' : 'его хэш'}` }
+          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: 'что делает этот код, страница не знает: он может изменить и код, и данные получателя. Сверьте его хэш' }
           : { label: 'Затем выполнит', value: 'ничего' },
       ];
-      if (after && afterHash) rows.push({ label: inner.length ? 'Хэш ячейки с кодом' : 'Хэш кода', value: '', hash: afterHash, note: inner.length ? 'в ней параметры и переход к коду по ссылке' : undefined });
-      for (const h of inner) rows.push({ label: 'Хэш кода по ссылке', value: '', hash: h, note: 'с исходниками сверяют его' });
+      if (after && afterHash) rows.push({ label: 'Хэш кода', value: '', hash: afterHash, note: inner.length ? 'по нему сверяют всё, что выполнится: он покрывает и ячейки по ссылкам' : undefined });
+      // Sources compile to the inner cell when the outer one only passes arguments on, which the hash of the outer one alone would hide.
+      for (const h of inner) rows.push({ label: 'Хэш ячейки по ссылке', value: '', hash: h, note: 'если код выше только передаёт параметры и переходит сюда, исходники дают этот хэш' });
       const what = [code ? 'заменит код' : '', data ? 'заменит данные' : '', after ? 'выполнит код из сообщения' : ''].filter(Boolean);
       return { title: what.length ? `Получатель ${join(what)}` : 'Получатель обновится, ничего не меняя', part: what.length ? `${join(what)} (sudo upgrade)` : 'sudo upgrade без изменений', rows };
     }
-    case 'halt': return { title: 'Пул остановится', part: 'остановит пул', rows: [] };
-    case 'unhalt': return { title: 'Пул возобновит работу', part: 'возобновит работу пула', rows: [] };
-    case 'approve': return { title: 'Контроллер будет одобрен', part: 'одобрит контроллер', rows: [] };
-    case 'disapprove': return { title: 'Контроллер потеряет одобрение', part: 'снимет одобрение контроллера', rows: [] };
+    case 'halt': return { title: 'Получатель остановится', part: 'остановится', rows: [] };
+    case 'unhalt': return { title: 'Получатель возобновит работу', part: 'возобновит работу', rows: [] };
+    case 'approve': return { title: 'Получатель будет одобрен как контроллер', part: 'будет одобрен как контроллер', rows: [] };
+    case 'disapprove': return { title: 'Получатель потеряет одобрение контроллера', part: 'потеряет одобрение контроллера', rows: [] };
     default: return undefined;
   }
 }
@@ -108,9 +115,9 @@ export function messageStory(m: MessageFound): Told {
     const forward = fieldOf(m, 'forward_ton_amount') ?? fieldOf(m, 'forward_amount');
     if (forward) rows.push({ label: 'Уведомление владельцу', value: forward });
     if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
-    rows.push({ label: 'TON на комиссию', value: amountOf(m) }, ...mode);
+    rows.push({ label: 'Приложено TON', value: amountOf(m), note: 'из них уведомление владельцу и комиссии; сколько уйдёт на комиссии, в файле нет' }, ...mode);
     const what = jetton ? `${digits(fieldOf(m, 'amount'))} мин. единиц jetton` : 'NFT';
-    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, на комиссию ${amountOf(m)}` };
+    return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, приложено ${amountOf(m)}` };
   }
   const pool = poolCommand(m);
   if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: `${amountOf(m)} на ${short(m.to)}: ${pool.part}` };
@@ -155,7 +162,7 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
     ? {
       label: `Хэш для подписи при wallet_id ${walletId}`, hash: v1.hashToSign, copy: true,
       why: v1.walletId === undefined
-        ? 'Этот хэш подписывает каждый владелец: в него входят wallet_id, срок, получатели, суммы и команды. В файле ордера wallet_id нет, поэтому страница считает его равным 0. Если у вашей мультиподписи другой wallet_id, хэш не совпадёт с инструментом подписи, и это не подделка.'
+        ? 'Этот хэш подписывает каждый владелец: в него входят wallet_id, срок, получатели, суммы и команды. В файле ордера wallet_id нет, поэтому страница считает его равным 0. При другом wallet_id хэш другой, и расхождение с инструментом подписи тогда ничего не говорит о содержимом ордера: сравнивать можно только хэши, посчитанные с одним wallet_id.'
         : `Этот хэш подписывает каждый владелец: в него входят wallet_id ${walletId} из файла, срок, получатели, суммы и команды.`,
     }
     : {
@@ -239,8 +246,8 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
     plain = 'Ячейка без данных и ссылок.';
   }
 
-  const actions: Action[] = internals.length > 1 || wallet || /^(jetton|nft) transfer$/.test(internals[0]?.op ?? '') || internals[0]?.mode !== undefined
-    ? stories.map(strip) : [];
+  // A lone message is told as an action whenever it has more to show than its recipient and comment.
+  const actions: Action[] = internals.length > 1 || wallet || stories[0]?.rows.some((r) => r.label !== 'Комментарий') ? stories.map(strip) : [];
   const facts: Row[] = [];
   if (wallet) {
     facts.push({ label: 'Кошелёк', value: `${wallet.version}, wallet_id ${wallet.walletId}` }, { label: 'seqno', value: String(wallet.seqno) });
