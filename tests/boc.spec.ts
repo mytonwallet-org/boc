@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
 import { buildView } from '../src/story';
-import { ton } from '../src/words';
+import { knownOps, opName, ton } from '../src/words';
 
 const POOL = new Address(0, Buffer.alloc(32, 0x11));
 const OWNER = new Address(0, Buffer.alloc(32, 0x22));
@@ -183,6 +183,38 @@ describe('pool commands in a multisig order', () => {
     expect(act.title).toBe('Получатель выполнит код из сообщения');
     expect(act.rows.find((r) => r.label === 'Затем выполнит')).toMatchObject({ warn: true, note: expect.stringContaining(code.hash().toString('hex').toUpperCase()) });
     expect(v.story.checks).toContainEqual({ warn: true, text: 'после обновления контракт выполнит код из этого сообщения' });
+  });
+});
+
+describe('commands are never mistaken for one another', () => {
+  const upgradeWith = (code: Cell) => beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(code).endCell();
+  const send = (body: Cell) => beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), body }), { forceRef: true })).endCell();
+  const hashNote = (v: ReturnType<typeof buildView>, i: number) => v.story.actions[i].rows.find((r) => r.label === 'Затем выполнит')?.note ?? '';
+
+  it('each upgrade names the hash of its own code, whatever order the cells are read in', () => {
+    const [a, b] = [beginCell().storeUint(0xff00, 16).endCell(), beginCell().storeUint(0xff00, 16).storeUint(0xf800, 16).endCell()];
+    const plain = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(0).endCell();
+    const order = beginCell().storeUint(1800000000n * 2n ** 32n, 64)
+      .storeUint(3, 8).storeRef(send(plain)).storeUint(3, 8).storeRef(send(upgradeWith(b))).storeUint(3, 8).storeRef(send(upgradeWith(a))).endCell();
+    const v = view(order);
+    expect(v.rawBytes).toBe(0);
+    expect(hashNote(v, 0)).toBe('');
+    expect(hashNote(v, 1)).toContain(b.hash().toString('hex').toUpperCase());
+    expect(hashNote(v, 2)).toContain(a.hash().toString('hex').toUpperCase());
+    expect(hashNote(v, 1)).not.toContain(a.hash().toString('hex').toUpperCase());
+  });
+
+  it('no two operation codes share a name', () => {
+    const names = knownOps().map(([, name]) => name);
+    expect(names.length).toBeGreaterThan(40);
+    expect(new Set(names).size).toBe(names.length);
+    expect([opName(0x7b4b42e6), opName(0xa762230f)]).toEqual(['approve', 'multisig.approve']);
+  });
+
+  it('an approval of a multisig order is not told as the approval of a pool controller', () => {
+    const v = view(send(beginCell().storeUint(0xa762230f, 32).storeUint(0, 64).storeUint(1, 8).endCell()));
+    expect(v.story.plain).not.toMatch(/контроллер/i);
+    expect(v.story.plain).toMatch(/multisig\.approve/);
   });
 });
 

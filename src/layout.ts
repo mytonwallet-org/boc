@@ -24,8 +24,7 @@ export type Found =
   | { kind: 'multisig-v1'; expireAt: number; hashToSign: string; walletId?: number; sender?: number }
   | { kind: 'multisig-v2'; actionsHash: string; expireAt?: number; threshold?: number; executed?: boolean }
   | { kind: 'signature'; owner: number }
-  | { kind: 'signers-change'; threshold: number }
-  | { kind: 'after-upgrade'; hash: string };
+  | { kind: 'signers-change'; threshold: number };
 
 export type Node = {
   id: number; parent: number | null; children: number[]; kind: 'group' | 'field' | 'cell'; label: string; value?: string; short?: string;
@@ -37,6 +36,8 @@ export type Node = {
 type Field = {
   name: string; start: number; end: number; value: string; short?: string; mono?: boolean; copy?: boolean; note?: string; expires?: number;
   raw?: boolean; warnKey?: WarnKey; section?: string;
+  // What a field tells the plain view beyond its own value, kept on the field so it stays with the cell it was read from.
+  facts?: [string, string][];
 };
 export type Reading = { title: string; note: string; fields: Field[]; refs: Role[]; warnKey?: WarnKey };
 
@@ -218,7 +219,10 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
     }, 'Три флага: заменить данные, заменить код, выполнить код после обновления.');
     if (present[0]) r.ref({ kind: 'raw', title: 'новые данные', note: 'Новое содержимое хранилища пула, заменит текущее целиком.', warn: 'data' });
     if (present[1]) r.ref({ kind: 'code', title: 'новый код', warn: 'code' });
-    if (present[2]) r.ref({ kind: 'after-upgrade' });
+    if (present[2]) {
+      r.fields[r.fields.length - 1].facts = [['after_upgrade_hash', r.s.clone().loadRef().hash().toString('hex').toUpperCase()]];
+      r.ref({ kind: 'after-upgrade' });
+    }
   }],
   [Op.sudo.send_message, (r) => {
     r.take('send_mode', (s) => s.loadUint(8), num, 'Режим отправки вложенного сообщения.');
@@ -301,7 +305,7 @@ function tryRead(cell: Cell, ctx: Ctx, attempts: Attempt[]): Reading | undefined
 
 // The body fields a plain reader may need: what the command sets, not how the cell is laid out.
 const LAYOUT_FIELDS = new Set(['op', 'query_id', 'init, body', 'тело', 'split_depth', 'special', 'code', 'data', 'library', 'custom_payload', 'forward_payload']);
-const storyFields = (fields: Field[]): [string, string][] => fields.filter((f) => !f.raw && !LAYOUT_FIELDS.has(f.name)).map((f) => [f.name, f.value]);
+const storyFields = (fields: Field[]): [string, string][] => fields.filter((f) => !f.raw && !LAYOUT_FIELDS.has(f.name)).flatMap((f) => [[f.name, f.value] as [string, string], ...(f.facts ?? [])]);
 
 const inlineBody = (r: Reader) => (r.s.remainingBits >= 32 ? readBody(r) : (r.rest('тело', NOTES.raw), undefined));
 
@@ -519,7 +523,6 @@ function readCell(role: Role, cell: Cell, ctx: Ctx): Reading {
       return r.done('действие', 'Одно действие кошелька: отправить сообщение.');
     }
     case 'after-upgrade':
-      ctx.found.push({ kind: 'after-upgrade', hash: cell.hash().toString('hex').toUpperCase() });
       return readCodeOrRaw(cell, ctx, { kind: 'code', title: 'after_upgrade', warn: 'after' });
     case 'custom':
       throw new Error(`no reader for ${role.name}`);

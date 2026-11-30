@@ -23,15 +23,23 @@ export const local = (t: number) => `${new Date(t * 1000).toLocaleString('ru-RU'
 })} по вашему времени`;
 
 const OP_NAMES = new Map<number, string>();
-for (const ns of ['governor', 'sudo', 'halter', 'interestManager', 'pool', 'controller', 'elector'] as const) {
-  const group = (Op as unknown as Record<string, Record<string, number>>)[ns] ?? {};
-  for (const [key, value] of Object.entries(group)) if (!OP_NAMES.has(value)) OP_NAMES.set(value, ns === 'sudo' ? `sudo.${key}` : key);
+const TAKEN = new Set<string>();
+// One name per code: a name another contract already uses gets its own contract in front, so a reader never mistakes one command for another.
+function nameOp(code: number, name: string, owner: string): void {
+  if (OP_NAMES.has(code)) return;
+  const unique = TAKEN.has(name) ? `${owner}.${name}` : name;
+  OP_NAMES.set(code, unique);
+  TAKEN.add(unique);
 }
-OP_NAMES.set(MultisigV2Op.new_order, 'new_order');
-OP_NAMES.set(MultisigV2Op.approve, 'approve');
-OP_NAMES.set(MultisigV2Op.actions.send_message, 'send_message');
-OP_NAMES.set(MultisigV2Op.actions.update_multisig_params, 'update_multisig_params');
+for (const ns of ['governor', 'sudo', 'halter', 'interestManager', 'pool', 'controller', 'elector'] as const) {
+  for (const [key, value] of Object.entries(Op[ns] as Record<string, number>)) nameOp(value, ns === 'sudo' ? `sudo.${key}` : key, ns);
+}
+nameOp(MultisigV2Op.new_order, 'new_order', 'multisig');
+nameOp(MultisigV2Op.approve, 'approve', 'multisig');
+nameOp(MultisigV2Op.actions.send_message, 'send_message', 'multisig');
+nameOp(MultisigV2Op.actions.update_multisig_params, 'update_multisig_params', 'multisig');
 
+export const knownOps = (): [number, string][] => [...OP_NAMES];
 export const opName = (op: number) => (op === 0 ? 'перевод с комментарием' : OP_NAMES.get(op) ?? `неизвестная 0x${op.toString(16).padStart(8, '0')}`);
 
 // Standards most files carry: jettons, NFTs and wallet v5.
@@ -50,9 +58,9 @@ const STANDARD_NAMES: [number, string][] = [
   [Op.jetton.excesses, 'excesses'], [Op.jetton.burn, 'jetton burn'], [Op.jetton.burn_notification, 'jetton burn_notification'],
   [Op.nft.ownership_assigned, 'nft ownership_assigned'],
 ];
-for (const [value, name] of STANDARD_NAMES) OP_NAMES.set(value, name);
+for (const [value, name] of STANDARD_NAMES) nameOp(value, name, 'standard');
 for (const ns of ['jetton', 'payout'] as const) {
-  for (const [key, value] of Object.entries((Op as unknown as Record<string, Record<string, number>>)[ns])) if (!OP_NAMES.has(value)) OP_NAMES.set(value, key);
+  for (const [key, value] of Object.entries(Op[ns] as Record<string, number>)) nameOp(value, key, ns);
 }
 
 // Flags that change what a message takes from the sender: 128 and 64 override the amount written in it.

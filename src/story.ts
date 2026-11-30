@@ -37,7 +37,7 @@ const fromUtc = (v = '') => Date.parse(`${v.replace(' UTC', '').replace(' ', 'T'
 type Told = Action & { part: string };
 
 // Commands of the standard liquid staking pool, told by what they change rather than by their op name.
-function poolCommand(m: MessageFound, afterHash?: string): Omit<Told, 'to' | 'amount'> | undefined {
+function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
   const f = (name: string) => fieldOf(m, name);
   switch (m.op) {
     case 'prepare_governance_migration': {
@@ -63,6 +63,7 @@ function poolCommand(m: MessageFound, afterHash?: string): Omit<Told, 'to' | 'am
         : { title: 'У получателя не останется sudoer', part: 'снимет роль sudoer', rows: [{ label: 'Новый sudoer', value: 'никто, роль снимается' }] };
     }
     case 'sudo.upgrade': {
+      const afterHash = f('after_upgrade_hash');
       const raised = (f('data, code, after_upgrade') ?? '').replace(/^подняты: /, '').split(', ');
       const [data, code, after] = ['data', 'code', 'after_upgrade'].map((k) => raised.includes(k));
       const rows: Row[] = [
@@ -83,7 +84,7 @@ function poolCommand(m: MessageFound, afterHash?: string): Omit<Told, 'to' | 'am
   }
 }
 
-export function messageStory(m: MessageFound, afterHash?: string): Told {
+export function messageStory(m: MessageFound): Told {
   const op = m.op ?? '';
   const jetton = op === 'jetton transfer';
   const nft = op === 'nft transfer';
@@ -107,7 +108,7 @@ export function messageStory(m: MessageFound, afterHash?: string): Told {
     const what = jetton ? `${digits(fieldOf(m, 'amount'))} мин. единиц jetton` : 'NFT';
     return { title: jetton ? 'Перевод jetton' : 'Перевод NFT', to, amount: '', rows, part: `перевод ${what} владельцу ${short(owner)}, на комиссию ${amountOf(m)}` };
   }
-  const pool = poolCommand(m, afterHash);
+  const pool = poolCommand(m);
   if (pool) return { ...pool, to, amount: amountOf(m), rows: [...pool.rows, ...mode], part: `${amountOf(m)} на ${short(m.to)}: ${pool.part}` };
   rows.push(...mode);
   if (op && !op.startsWith('комментарий')) {
@@ -120,20 +121,7 @@ export function messageStory(m: MessageFound, afterHash?: string): Told {
   };
 }
 
-// The after_upgrade code a message carries is read right after it, before the next message.
-function afterHashes(found: Found[]): Map<MessageFound, string> {
-  const out = new Map<MessageFound, string>();
-  let last: MessageFound | undefined;
-  for (const f of found) {
-    if (f.kind === 'message' && f.type === 'internal') last = f;
-    else if (f.kind === 'after-upgrade' && last && !out.has(last)) out.set(last, f.hash);
-  }
-  return out;
-}
-const told = (found: Found[], internals: MessageFound[]) => {
-  const hashes = afterHashes(found);
-  return internals.map((m) => messageStory(m, hashes.get(m)));
-};
+const told = (internals: MessageFound[]) => internals.map(messageStory);
 const strip = ({ part, ...action }: Told): Action => action;
 
 const kind = <K extends Found['kind']>(found: Found[], k: K) => found.find((f): f is Extract<Found, { kind: K }> => f.kind === k);
@@ -145,7 +133,7 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
   const change = kind(found, 'signers-change');
   if (!v1 && !v2 && !(layout.rootTitle === 'развилка словаря' || layout.rootTitle.startsWith('действие'))) return undefined;
   const actor = v1 ? 'Мультиподпись v1' : 'Мультиподпись v2';
-  const stories = told(found, internals);
+  const stories = told(internals);
   const list = stories.map((t) => t.part);
   const actions: Action[] = [];
   if (change) actions.push({ title: 'Мультиподпись сменит своих подписантов', to: { label: 'Получатель', value: 'сама мультиподпись' }, amount: '', rows: [{ label: 'Новый порог', value: String(change.threshold), warn: true }] });
@@ -205,7 +193,7 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   let plain = `В файле ${cellsWord(parsed.cellCount)}: страница не узнала, что это за данные, и показывает их как есть.`;
   let next = '';
   const sends = (count: number) => (count ? `отправит ${messagesWord(count)}` : 'ничего не отправит');
-  const stories = told(found, internals);
+  const stories = told(internals);
   const list = stories.map((t) => t.part);
   if (parsed.rootCount > 1) {
     title = `Файл с ${parsed.rootCount} корнями`;
