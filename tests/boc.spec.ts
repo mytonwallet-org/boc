@@ -181,7 +181,8 @@ describe('pool commands in a multisig order', () => {
     const v = view(order);
     const act = v.story.actions[0];
     expect(act.title).toBe('Получатель выполнит код из сообщения');
-    expect(act.rows.find((r) => r.label === 'Затем выполнит')).toMatchObject({ warn: true, note: expect.stringContaining(code.hash().toString('hex').toUpperCase()) });
+    expect(act.rows.find((r) => r.label === 'Затем выполнит')).toMatchObject({ warn: true, value: 'код из этого сообщения' });
+    expect(act.rows.find((r) => r.label === 'Хэш кода')?.hash).toBe(code.hash().toString('hex').toUpperCase());
     expect(v.story.checks).toContainEqual({ warn: true, text: 'после обновления контракт выполнит код из этого сообщения' });
   });
 });
@@ -189,7 +190,8 @@ describe('pool commands in a multisig order', () => {
 describe('commands are never mistaken for one another', () => {
   const upgradeWith = (code: Cell) => beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(code).endCell();
   const send = (body: Cell) => beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), body }), { forceRef: true })).endCell();
-  const hashNote = (v: ReturnType<typeof buildView>, i: number) => v.story.actions[i].rows.find((r) => r.label === 'Затем выполнит')?.note ?? '';
+  const hashesOf = (v: ReturnType<typeof buildView>, i: number) => v.story.actions[i].rows.flatMap((r) => (r.hash ? [r.hash] : []));
+  const hex = (c: Cell) => c.hash().toString('hex').toUpperCase();
 
   it('each upgrade names the hash of its own code, whatever order the cells are read in', () => {
     const [a, b] = [beginCell().storeUint(0xff00, 16).endCell(), beginCell().storeUint(0xff00, 16).storeUint(0xf800, 16).endCell()];
@@ -198,10 +200,15 @@ describe('commands are never mistaken for one another', () => {
       .storeUint(3, 8).storeRef(send(plain)).storeUint(3, 8).storeRef(send(upgradeWith(b))).storeUint(3, 8).storeRef(send(upgradeWith(a))).endCell();
     const v = view(order);
     expect(v.rawBytes).toBe(0);
-    expect(hashNote(v, 0)).toBe('');
-    expect(hashNote(v, 1)).toContain(b.hash().toString('hex').toUpperCase());
-    expect(hashNote(v, 2)).toContain(a.hash().toString('hex').toUpperCase());
-    expect(hashNote(v, 1)).not.toContain(a.hash().toString('hex').toUpperCase());
+    expect([hashesOf(v, 0), hashesOf(v, 1), hashesOf(v, 2)]).toEqual([[], [hex(b)], [hex(a)]]);
+  });
+
+  it('code that only passes arguments on to code in a reference shows the hash of both, since sources compile to the inner one', () => {
+    const inner = beginCell().storeUint(0xff00, 16).storeUint(0xf800, 16).endCell();
+    const wrapper = beginCell().storeUint(0xff00, 16).storeRef(inner).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgradeWith(wrapper))).endCell());
+    const rows = v.story.actions[0].rows;
+    expect([rows.find((r) => r.label === 'Хэш ячейки с кодом')?.hash, rows.find((r) => r.label === 'Хэш кода по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
   });
 
   it('no two operation codes share a name', () => {

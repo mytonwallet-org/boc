@@ -220,8 +220,9 @@ html,body{height:auto}
 .kv-v.warn .kv-t{font-weight:600}
 .kv-t .wi{width:11px;height:10px}
 .addr{display:flex;align-items:flex-start;gap:4px;min-width:0;color:var(--fg)}
-.addr .mono{font-size:13px;line-height:20px;overflow-wrap:anywhere}
-.note{color:var(--muted);font-size:13.5px;line-height:20px}
+.addr .mono{font-size:13px;line-height:20px;word-break:break-all;hyphens:none}
+.addr .g4{margin-right:.45ch;white-space:nowrap}
+.note{color:var(--muted);font-size:13.5px;line-height:20px;overflow-wrap:anywhere}
 .cpi{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:5px;color:var(--muted)}
 .cpi:hover{background:var(--hover);color:var(--fg)}
 .cpi svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.3}

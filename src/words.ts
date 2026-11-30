@@ -70,6 +70,6 @@ export function sendModeText(mode: number): string {
   else if (mode & 64) parts.push('остаток входящей суммы');
   if (mode & 32) parts.push('удалить аккаунт, если баланс станет нулевым');
   if (mode & 1) parts.push('комиссия сверх суммы');
-  if (mode & 2) parts.push('ошибки не отменяют отправку');
+  if (mode & 2) parts.push('если это сообщение не отправится, остальные всё равно уйдут');
   return `${mode}${parts.length ? `: ${parts.join(', ')}` : ''}`;
 }

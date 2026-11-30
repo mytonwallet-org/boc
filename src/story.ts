@@ -5,7 +5,7 @@ import { MultisigV2Op, V1_NEW_QUERY_CUTOFF } from './ops';
 import { bytesWord, cellsWord, local, messagesWord, plural, sendModeText, ton, utc } from './words';
 
 // A row names one thing the file sets. An address row carries a name for it as value and the address itself apart.
-export type Row = { label: string; value: string; address?: string; ok?: boolean; warn?: boolean; note?: string };
+export type Row = { label: string; value: string; address?: string; hash?: string; ok?: boolean; warn?: boolean; note?: string };
 export type Action = { title: string; to: Row; amount: string; rows: Row[] };
 export type Check = { ok?: boolean; warn?: boolean; text: string };
 export type Verdict = { tone: 'ok' | 'warn' | 'draft' | 'info'; title: string; next: string; problems: string[] };
@@ -70,9 +70,13 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
         { label: 'Код', value: code ? 'заменяется' : 'не меняется', warn: code },
         { label: 'Данные', value: data ? 'заменяются целиком' : 'не меняются', warn: data },
         after
-          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: `что делает этот код, страница не знает: сверьте его хэш с исходниками${afterHash ? `, хэш ${afterHash}` : ''}` }
+          ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: 'что делает этот код, страница не знает: сверьте его хэш с исходниками' }
           : { label: 'Затем выполнит', value: 'ничего' },
       ];
+      // The cell an upgrade runs is often a short wrapper that passes its arguments to code in a reference: sources compile to that inner code.
+      const inner = (m.fields ?? []).filter(([k]) => k === 'after_upgrade_ref').map(([, v]) => v);
+      if (after && afterHash) rows.push({ label: inner.length ? 'Хэш ячейки с кодом' : 'Хэш кода', value: '', hash: afterHash, note: inner.length ? 'в ней параметры и переход к коду по ссылке' : undefined });
+      for (const h of inner) rows.push({ label: 'Хэш кода по ссылке', value: '', hash: h, note: 'с исходниками сверяют его' });
       const what = [code ? 'заменит код' : '', data ? 'заменит данные' : '', after ? 'выполнит код из сообщения' : ''].filter(Boolean);
       return { title: what.length ? `Получатель ${join(what)}` : 'Получатель обновится, ничего не меняя', part: what.length ? `${join(what)} (sudo upgrade)` : 'sudo upgrade без изменений', rows };
     }
@@ -151,7 +155,7 @@ function multisigStory(layout: Layout, found: Found[], internals: MessageFound[]
     ? {
       label: `Хэш для подписи при wallet_id ${walletId}`, hash: v1.hashToSign, copy: true,
       why: v1.walletId === undefined
-        ? 'Этот хэш подписывает каждый владелец: в него входят wallet_id, срок, получатели, суммы и команды. В файле ордера wallet_id нет, поэтому страница взяла 0. Если у вашей мультиподписи другой wallet_id, хэш не совпадёт с инструментом подписи, и это не подделка.'
+        ? 'Этот хэш подписывает каждый владелец: в него входят wallet_id, срок, получатели, суммы и команды. В файле ордера wallet_id нет, поэтому страница считает его равным 0. Если у вашей мультиподписи другой wallet_id, хэш не совпадёт с инструментом подписи, и это не подделка.'
         : `Этот хэш подписывает каждый владелец: в него входят wallet_id ${walletId} из файла, срок, получатели, суммы и команды.`,
     }
     : {

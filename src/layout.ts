@@ -220,7 +220,9 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
     if (present[0]) r.ref({ kind: 'raw', title: 'новые данные', note: 'Новое содержимое хранилища пула, заменит текущее целиком.', warn: 'data' });
     if (present[1]) r.ref({ kind: 'code', title: 'новый код', warn: 'code' });
     if (present[2]) {
-      r.fields[r.fields.length - 1].facts = [['after_upgrade_hash', r.s.clone().loadRef().hash().toString('hex').toUpperCase()]];
+      const after = r.s.clone().loadRef();
+      const hex = (c: Cell) => c.hash().toString('hex').toUpperCase();
+      r.fields[r.fields.length - 1].facts = [['after_upgrade_hash', hex(after)], ...after.refs.map((c) => ['after_upgrade_ref', hex(c)] as [string, string])];
       r.ref({ kind: 'after-upgrade' });
     }
   }],
