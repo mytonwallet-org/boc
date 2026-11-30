@@ -1,9 +1,9 @@
-import { Address, beginCell, Cell, comment, Dictionary, convertToMerkleProof, external, internal, storeMessage, storeMessageRelaxed, toNano } from '@ton/core';
+import { Address, beginCell, Cell, comment, Dictionary, convertToMerkleProof, external, ExternalAddress, internal, storeMessage, storeMessageRelaxed, toNano } from '@ton/core';
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
 import { buildView } from '../src/story';
-import { knownOps, opName, sendModeText, ton } from '../src/words';
+import { knownOps, opName, sendModeText, shortAddress, ton } from '../src/words';
 
 const POOL = new Address(0, Buffer.alloc(32, 0x11));
 const OWNER = new Address(0, Buffer.alloc(32, 0x22));
@@ -37,7 +37,7 @@ describe('the page reads any bag of cells', () => {
     expect([v.multisig, v.rawBytes, v.story.verdict.title, v.story.verdict.tone]).toEqual([false, 0, 'Внутреннее сообщение', 'info']);
     expect(cellTitles(v)).toEqual(['сообщение', 'команда']);
     expect([field(v, 'op'), field(v, 'amount'), field(v, 'destination')]).toEqual(['jetton transfer', '1000000', OWNER.toString()]);
-    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 6)}…${OWNER.toString().slice(-6)}, приложено ${ton(toNano('0.05'))}.`);
+    expect(v.story.plain).toBe(`Перевод 1\u00a0000\u00a0000 мин. единиц jetton владельцу ${OWNER.toString().slice(0, 4)}···${OWNER.toString().slice(-4)}, приложено ${ton(toNano('0.05'))}.`);
   });
 
   it('a text comment reads as the text', () => {
@@ -102,8 +102,8 @@ describe('the page reads any bag of cells', () => {
   it('a file with two roots shows both', () => {
     const file = Buffer.from('b5ee9c72010102020005000100021200 00'.replace(/ /g, ''), 'hex');
     const v = buildView(new Uint8Array(file), 'two.boc');
-    expect([v.story.verdict.title, v.roots.length]).toEqual(['Файл с 2 корнями', 3]);
-    expect(v.nodes.filter((n) => n.kind === 'cell' && n.parent === null).map((n) => n.label)).toEqual(['Ячейка 0 · не разобрано', 'Ячейка 1 · пустая ячейка']);
+    expect([v.story.verdict.title, v.nodes[v.roots[0]].children.length]).toEqual(['Файл с 2 корнями', 3]);
+    expect(v.nodes.filter((n) => n.kind === 'cell' && n.parent === v.roots[0]).map((n) => n.label)).toEqual(['Ячейка 0 · не разобрано', 'Ячейка 1 · пустая ячейка']);
   });
 
   it('base64 and hex text read the same as the binary file, and anything else is refused in Russian', () => {
@@ -266,7 +266,7 @@ describe('commands are never mistaken for one another', () => {
     expect(v.story.actions.map((a) => [a.to.address, a.amount])).toEqual([[POOL.toString(), ton(toNano('0.5'))], [OWNER.toString(), 'весь баланс']]);
   });
 
-  it('a command recognised inside payload data is shown in Pro and told nowhere in plain view', () => {
+  it('a command recognised inside payload data is shown in the tree and told nowhere in the account of the file', () => {
     const lookalike = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(beginCell().storeUint(0xff00, 16).endCell()).endCell();
     const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).storeCoins(5n).storeAddress(OWNER).storeAddress(POOL).storeBit(1).storeRef(lookalike).storeCoins(0n).storeBit(0).endCell();
     const v = view(walletV4(1, [send(body)]));
@@ -320,7 +320,7 @@ describe('commands are never mistaken for one another', () => {
     for (let i = 0; i < 5; i++) pack = beginCell().storeRef(pack).storeRef(pack).storeRef(pack).storeRef(pack).endCell();
     const v = view(pack);
     expect(v.found.length).toBe(1024);
-    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё, в том числе не все сообщения/) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/могла показать не всё, в том числе не все сообщения/) });
   });
 
   it('the time a governor change is asked for keeps its seconds and is not promised to be accepted', () => {
@@ -383,12 +383,70 @@ describe('crafted files', () => {
     const v = view(beginCell().storeBits(code.bits).storeRef(node).endCell());
     expect(Date.now() - started).toBeLessThan(3000);
     expect(v.nodes.some((n) => /DICTPUSHCONST 19/.test(n.label))).toBe(true);
-    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/мог показать не всё/) });
+    expect(v.story.checks).toContainEqual({ warn: true, text: expect.stringMatching(/могла показать не всё/) });
+  });
+});
+
+describe('addresses', () => {
+  const v = view(transfer);
+  const owner = OWNER.toString();
+  it('are cut the way the wallet app cuts them, and keep the whole address beside the cut', () => {
+    expect(shortAddress(owner)).toBe(`${owner.slice(0, 4)}···${owner.slice(-4)}`);
+    const node = v.nodes.find((n) => n.leaf && n.label === 'destination')!;
+    expect([node.short, node.value, node.address]).toEqual([shortAddress(owner), owner, owner]);
+    expect(v.nodes.filter((n) => n.address).every((n) => n.address === n.value)).toBe(true);
+  });
+  const linked = (x: ReturnType<typeof view>) => (x.story.said ?? []).flatMap((p) => (typeof p === 'string' ? [] : [p]));
+  it('the plain sentence carries each address it names, and reads the same as its text', () => {
+    expect(linked(v)).toEqual([{ address: owner, short: shortAddress(owner) }]);
+    expect(v.story.said!.map((p) => (typeof p === 'string' ? p : p.short)).join('')).toBe(v.story.plain);
+    const order = view(v1Order);
+    expect(linked(order).map((p) => p.address)).toEqual([POOL.toString()]);
+  });
+  it('a comment that quotes the short form of the recipient stays text', () => {
+    const quoting = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('1'), body: comment(`верните на ${shortAddress(POOL.toString())}`) }))).endCell());
+    expect(quoting.story.plain.split(shortAddress(POOL.toString())).length - 1).toBe(2);
+    expect(linked(quoting)).toEqual([{ address: POOL.toString(), short: shortAddress(POOL.toString()) }]);
+  });
+  it('a field that holds no address is told as text, never as something to open', () => {
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1000000n).storeAddress(null).storeAddress(null).storeBit(0).storeCoins(0n).storeBit(0).endCell();
+    const none = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body }))).endCell());
+    const rows = [...none.story.actions.flatMap((act) => [act.to, ...act.rows]), ...none.story.facts];
+    expect(rows.find((r) => r.label === 'Новый владелец')).toEqual({ label: 'Новый владелец', value: 'не задан' });
+    expect(rows.filter((r) => r.address).map((r) => r.address)).toEqual([POOL.toString()]);
+    expect(linked(none)).toEqual([]);
+  });  it('an address outside the chain is told whole, as text', () => {
+    const out = new ExternalAddress(17n, 8);
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1000000n).storeAddress(OWNER).storeAddress(out).storeBit(0).storeCoins(0n).storeBit(0).endCell();
+    const sent = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body }))).endCell());
+    expect(sent.story.actions[0].rows.find((r) => r.label === 'Остаток TON вернётся')).toEqual({ label: 'Остаток TON вернётся', value: out.toString() });
+    const unset = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body: beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1n).storeAddress(OWNER).storeAddress(null).storeBit(0).storeCoins(0n).storeBit(0).endCell() }))).endCell());
+    expect(unset.story.actions[0].rows.map((r) => r.label)).not.toContain('Остаток TON вернётся');
+  });
+});
+
+describe('the node of the whole file', () => {
+  it('holds every root and is what the page opens on', () => {
+    const v = view(transfer);
+    const file = v.nodes[v.roots[0]];
+    expect([v.roots.length, file.kind, file.parent, v.select]).toEqual([1, 'file', null, file.id]);
+    expect(file.children.map((id) => v.nodes[id].parent)).toEqual(file.children.map(() => file.id));
+    expect([file.b0, file.b1]).toEqual([0, Math.max(...v.nodes.filter((n) => n !== file).map((n) => n.b1))]);
+  });
+  it('is opened first even when a field is flagged, because the account of the file names the flag too', () => {
+    const upgrade = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(beginCell().storeUint(0xff00, 16).endCell()).endCell();
+    const message = beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.5'), body: upgrade }))).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(message).endCell());
+    expect([v.warnings.length > 0, v.select]).toEqual([true, v.roots[0]]);
   });
 });
 
 describe('the published page', () => {
   const html = buildPage();
+  it('opens an address in the explorer in a new tab without telling it where the click came from', () => {
+    expect(html).toContain('https://tonscan.org/address/');
+    expect(html).toMatch(/target="_blank" rel="noopener noreferrer"/);
+  });
   it('forbids itself every network request', () => {
     expect(html).toContain(`content="default-src 'none';`);
     expect(html).not.toMatch(/<(link|img|iframe)\b[^>]*\b(href|src)="https?:/i);
