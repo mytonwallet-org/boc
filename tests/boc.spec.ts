@@ -1,4 +1,4 @@
-import { Address, beginCell, Cell, comment, Dictionary, convertToMerkleProof, external, internal, storeMessage, storeMessageRelaxed, toNano } from '@ton/core';
+import { Address, beginCell, Cell, comment, Dictionary, convertToMerkleProof, external, ExternalAddress, internal, storeMessage, storeMessageRelaxed, toNano } from '@ton/core';
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildPage } from '../scripts/build';
@@ -415,6 +415,13 @@ describe('addresses', () => {
     expect(rows.find((r) => r.label === 'Новый владелец')).toEqual({ label: 'Новый владелец', value: 'не задан' });
     expect(rows.filter((r) => r.address).map((r) => r.address)).toEqual([POOL.toString()]);
     expect(linked(none)).toEqual([]);
+  });  it('an address outside the chain is told whole, as text', () => {
+    const out = new ExternalAddress(17n, 8);
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1000000n).storeAddress(OWNER).storeAddress(out).storeBit(0).storeCoins(0n).storeBit(0).endCell();
+    const sent = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body }))).endCell());
+    expect(sent.story.actions[0].rows.find((r) => r.label === 'Остаток TON вернётся')).toEqual({ label: 'Остаток TON вернётся', value: out.toString() });
+    const unset = view(beginCell().store(storeMessageRelaxed(internal({ to: POOL, value: toNano('0.05'), body: beginCell().storeUint(0x0f8a7ea5, 32).storeUint(0, 64).storeCoins(1n).storeAddress(OWNER).storeAddress(null).storeBit(0).storeCoins(0n).storeBit(0).endCell() }))).endCell());
+    expect(unset.story.actions[0].rows.map((r) => r.label)).not.toContain('Остаток TON вернётся');
   });
 });
 

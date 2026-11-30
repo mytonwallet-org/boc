@@ -2,7 +2,7 @@ import { Address, Cell, Dictionary } from '@ton/core';
 import { BocFile, parseFile } from './bocFile';
 import { Extension, Found, Layout, Node, Role, UNREAD_BODY, buildLayout } from './layout';
 import { MultisigV2Op, V1_NEW_QUERY_CUTOFF } from './ops';
-import { bytesWord, cellsWord, local, messagesWord, plural, sendModeText, shortAddress, ton, utc } from './words';
+import { NO_ADDRESS, bytesWord, cellsWord, local, messagesWord, plural, sendModeText, shortAddress, ton, utc } from './words';
 
 // A row names one thing the file sets. An address row carries a name for it as value and the address itself apart.
 export type Row = { label: string; value: string; address?: string; hash?: string; ok?: boolean; warn?: boolean; note?: string };
@@ -18,7 +18,6 @@ export type Story = {
 export type Seg = string | { address: string; short: string };
 export type ViewSet = Layout & { story: Story; summary: string; label: string; clock: null; select: number; problems: string[]; multisig: boolean };
 
-const short = (a?: string) => (a ? shortAddress(a) : 'не задан');
 type MessageFound = Extract<Found, { kind: 'message' }>;
 const takesAll = (m: MessageFound) => m.mode !== undefined && (m.mode & 128) !== 0;
 export const amountOf = (m: MessageFound) => (takesAll(m) ? 'весь баланс' : m.mode !== undefined && m.mode & 64 ? 'остаток входящей суммы' : m.value === undefined ? '' : ton(m.value));
@@ -123,7 +122,7 @@ export function messageStory(m: MessageFound): Told {
     if (jetton) rows.push({ label: 'Jetton', value: `${digits(fieldOf(m, 'amount'))} мин. единиц`, note: 'decimals jetton в файле нет, поэтому сумма в минимальных единицах' });
     rows.push(addressRow('Новый владелец', owner));
     const back = fieldOf(m, 'response_destination');
-    if (isSet(back)) rows.push(addressRow('Остаток TON вернётся', back));
+    if (back && back !== NO_ADDRESS) rows.push(addressRow('Остаток TON вернётся', back));
     const forward = fieldOf(m, 'forward_ton_amount') ?? fieldOf(m, 'forward_amount');
     if (forward) rows.push({ label: 'Уведомление владельцу', value: forward });
     if (text !== undefined) rows.push({ label: 'Комментарий', value: text });
@@ -146,11 +145,11 @@ export function messageStory(m: MessageFound): Told {
 
 const told = (internals: MessageFound[]) => internals.map(messageStory);
 const strip = ({ part, ...action }: Told): Action => action;
-const at = (a?: string): Seg => (a && isAddress(a) ? { address: a, short: shortAddress(a) } : short(a));
+const at = (a?: string): Seg => (a && isAddress(a) ? { address: a, short: shortAddress(a) } : a || NO_ADDRESS);
 const textOf = (said: Seg[]) => said.map((p) => (typeof p === 'string' ? p : p.short)).join('');
 const listOf = (parts: Seg[][]): Seg[] => parts.flatMap((p, i) => (i ? ['; ', ...p] : p));
 // A value that is not an address is shown as the text it is and never as something to open in an explorer.
-const addressRow = (label: string, a?: string): Row => (a && isAddress(a) ? { label, value: '', address: a } : { label, value: a || 'не задан' });
+const addressRow = (label: string, a?: string): Row => (a && isAddress(a) ? { label, value: '', address: a } : { label, value: a || NO_ADDRESS });
 
 const kind = <K extends Found['kind']>(found: Found[], k: K) => found.find((f): f is Extract<Found, { kind: K }> => f.kind === k);
 

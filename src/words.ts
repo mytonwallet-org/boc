@@ -16,6 +16,8 @@ const SMALL = ['ноль', 'одно', 'два', 'три', 'четыре'];
 export const messagesWord = (n: number) => `${SMALL[n] ?? n} ${plural(n, 'сообщение', 'сообщения', 'сообщений')}`;
 export const controllersWord = (n: number) => `${['', 'одного', 'двух', 'трёх', 'четырёх'][n] ?? n} ${plural(n, 'контроллера', 'контроллеров', 'контроллеров')}`;
 
+// What an address field reads as when the file leaves it empty.
+export const NO_ADDRESS = 'не задан';
 // The cut the wallet app makes in its list of transactions.
 export const shortAddress = (a: string) => (a.length <= 11 ? a : `${a.slice(0, 4)}···${a.slice(-4)}`);
 export const ton = (nano: bigint) => `${fromNano(nano).replace('.', ',')} TON`;

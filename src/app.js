@@ -62,10 +62,10 @@ export function start(api) {
   const linkIcon = '<svg aria-hidden="true" viewBox="0 0 14 14"><path d="M6 2.5H3.4A1.4 1.4 0 0 0 2 3.9v6.7A1.4 1.4 0 0 0 3.4 12h6.7a1.4 1.4 0 0 0 1.4-1.4V8"></path><path d="M8.5 1.5h4v4M12.5 1.5 7 7"></path></svg>';
   const explorer = (address) => `https://tonscan.org/address/${encodeURIComponent(address)}`;
   // The tree is one tab stop, so a link inside a row is reached by pointer only; the same link in the details pane takes focus.
-  const explorerLink = (address, cls, focusable) => `<a class="${cls}" href="${explorer(address)}" target="_blank" rel="noopener noreferrer"${focusable ? '' : ' tabindex="-1"'} aria-label="Открыть адрес в Tonscan" title="Открыть в Tonscan">${linkIcon}</a>`;
+  const explorerLink = (address, cls, focusable) => `<a class="${cls}" href="${explorer(address)}" target="_blank" rel="noopener noreferrer"${focusable ? '' : ' tabindex="-1"'} aria-label="Открыть адрес в Tonscan, mainnet" title="Открыть в Tonscan (mainnet)">${linkIcon}</a>`;
   // An address in the sentence is a link only where the sentence was built from an address; text taken from the file stays text.
   const prose = (story) => (story.said || [story.plain]).map((part) => (typeof part === 'string' ? esc(part)
-    : `<a class="pa" href="${explorer(part.address)}" target="_blank" rel="noopener noreferrer" title="${esc(part.address)} · открыть в Tonscan">${esc(part.short)}${linkIcon}</a>`)).join('');
+    : `<a class="pa" href="${explorer(part.address)}" target="_blank" rel="noopener noreferrer" title="${esc(part.address)} · открыть в Tonscan (mainnet)">${esc(part.short)}${linkIcon}</a>`)).join('');
 
   const hidden = (node) => node.meta && !showMeta;
   const parentOf = (node) => (node.parent === null ? null : nodes[node.parent]);
@@ -453,19 +453,37 @@ export function start(api) {
   let shown = null;
   let plan = null;
   const NO_PLAN = {};
+  // What a file says depends on the clock too: a deadline can pass while the file sits in the list.
+  const said = (view) => JSON.stringify([view.story, view.warnings], (key, value) => (typeof value === 'bigint' ? String(value) : value));
+  function build(f) {
+    try {
+      f.view = prepare(api.build(f.bytes, f.name, plan || undefined));
+      f.error = null;
+      f.said = said(f.view);
+    } catch (error) {
+      f.view = null;
+      f.error = error.message;
+      f.said = `error ${error.message}`;
+    }
+  }
   function rebuild() {
     const against = plan || NO_PLAN;
     files.forEach((f) => {
       if (f.against === against) return;
       f.against = against;
-      try {
-        f.view = prepare(api.build(f.bytes, f.name, plan || undefined));
-        f.error = null;
-      } catch (error) {
-        f.view = null;
-        f.error = error.message;
-      }
+      build(f);
     });
+  }
+  // Reads the file again and keeps the view on screen unless it would now say something else, so a field stays selected.
+  function reread(f) {
+    const { view, said: was } = f;
+    build(f);
+    if (f.said !== was) return true;
+    f.view = view;
+    return false;
+  }
+  function recheck() {
+    if (files.map(reread).some(Boolean)) refresh();
   }
   function renderRail() {
     el('plan').innerHTML = plan
@@ -479,6 +497,12 @@ export function start(api) {
       return `<div class="fi${f === current ? ' on' : ''}"><button type="button" class="fb" data-file="${i}" aria-current="${f === current}"><span class="fm">${tone === 'info' ? '' : toneIcon(tone)}</span><span class="fn mono">${esc(f.name)}</span></button>`
         + `<button type="button" class="fx" data-close="${i}" aria-label="Убрать ${esc(f.name)} из списка" title="Убрать из списка">${closeIcon}</button></div>`;
     }).join('');
+    // On a phone the list is one scrolling row: the open file stays in sight.
+    const rail = el('rail');
+    const on = rail.querySelector('.on');
+    if (!on) return;
+    const left = on.offsetLeft - rail.offsetLeft;
+    rail.scrollLeft = Math.min(left, Math.max(rail.scrollLeft, left + on.offsetWidth - rail.clientWidth));
   }
   let planError = '';
   // A refusal written by this page is already Russian; anything else came from a library and is shown under a plain heading.
@@ -544,18 +568,19 @@ export function start(api) {
     if (close) {
       const at = Number(close.dataset.close);
       const [gone] = files.splice(at, 1);
-      if (gone === current) current = files[Math.min(at, files.length - 1)] || null;
+      if (gone === current) { current = files[Math.min(at, files.length - 1)] || null; if (current) reread(current); }
       refresh();
       return;
     }
     const item = event.target.closest('[data-file]');
-    if (item) { current = files[Number(item.dataset.file)]; refresh(); }
+    if (item) { current = files[Number(item.dataset.file)]; reread(current); refresh(); }
   });
   el('rail').addEventListener('keydown', (event) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!step || !files.length) return;
     event.preventDefault();
     current = files[(files.indexOf(current) + step + files.length) % files.length];
+    reread(current);
     refresh();
     el('rail').querySelector('.on .fb').focus();
   });
@@ -566,6 +591,8 @@ export function start(api) {
     el('app').classList.remove('dragging');
     if (type === 'drop' && event.dataTransfer) take(event.dataTransfer.files);
   }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
+  setInterval(() => { if (!document.hidden) recheck(); }, 30000);
   refresh();
   return { take };
 }

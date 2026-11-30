@@ -91,7 +91,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 #plan{display:flex;align-items:center;gap:6px}
 .drop{display:grid;place-items:center;width:20px;height:20px;border-radius:4px}
 .drop:hover{background:var(--hover-band)}
-.top{grid-row:2;padding:var(--s2) var(--gut);border-bottom:1px solid var(--line)}
+.top{grid-row:2;max-height:30vh;overflow-y:auto;padding:var(--s2) var(--gut);border-bottom:1px solid var(--line)}
 .top:has(.warns:empty){display:none}
 .warns{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .warns:empty{display:none}
@@ -246,11 +246,14 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 html,body{height:auto}
 :root{--gut:0px}
 .app{height:auto;display:flex;flex-direction:column;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-.side,.view,.main,.sec.sfiles{display:contents}
+.side,.view,.main{display:contents}
 .app.empty .main,.app.empty:not(.many) .side{display:none}
-.sfiles .ph{display:none}
-.rail{order:1;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:8px 0;border-bottom:1px solid var(--line)}
-.rail:empty{display:none}
+.sec.sfiles{order:1;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.sfiles .ph{order:2;flex:none;height:auto;padding:0}
+.sfiles .ph>span:first-child,#fcount{display:none}
+.sfiles .act{width:34px;height:34px;border-radius:6px}
+.sfiles .act svg{width:13px;height:13px}
+.rail{flex:1;min-width:0;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:8px 0}
 .fi{flex:none;width:auto;height:34px;border-radius:6px}
 .fb{padding-left:8px}
 .fi.on .fx{display:grid;width:32px;height:32px;margin-right:2px}
@@ -261,7 +264,7 @@ html,body{height:auto}
 .files{margin-left:0;padding:8px 0 0}
 .sbar{order:3;height:auto;flex-wrap:wrap;gap:2px 12px;padding:4px 0 8px;background:none;border:0;white-space:normal}
 .dstat{display:none}
-.top{order:4;padding-inline:0}
+.top{order:4;max-height:none;padding-inline:0}
 .intro{order:4;padding:32px 0;max-height:none}
 .det{order:8;position:sticky;bottom:0;z-index:2;max-height:30vh;margin-top:16px;padding:10px 0 calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--fg);border-bottom:0}
 .det.min{max-height:64px;overflow:hidden}

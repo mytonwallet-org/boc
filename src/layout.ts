@@ -3,7 +3,7 @@ import { instr as tvmInstr } from '@ton/tasm/dist/runtime/instr';
 import { print as tvmPrint } from '@ton/tasm/dist/text/printer';
 import { MultisigV2Op, Op } from './ops';
 import { BocFile, FileCell, toHex } from './bocFile';
-import { OPS, bitsWord, bytesWord, cellsWord, opName, plural, refsWord, sendModeText, shortAddress, ton, utc } from './words';
+import { NO_ADDRESS, OPS, bitsWord, bytesWord, cellsWord, opName, plural, refsWord, sendModeText, shortAddress, ton, utc } from './words';
 
 export type Role =
   | { kind: 'auto'; data?: boolean } | { kind: 'v1-order' } | { kind: 'message'; mode?: number } | { kind: 'ext-message' } | { kind: 'signed-body' } | { kind: 'signature-list' }
@@ -87,7 +87,7 @@ export class Reader {
     this.s.loadRef();
     this.refs.push(role);
   }
-  address(name: string, load: (s: Slice) => Address | ExternalAddress | null, note: string, none = 'не задан'): Address | ExternalAddress | null {
+  address(name: string, load: (s: Slice) => Address | ExternalAddress | null, note: string, none = NO_ADDRESS): Address | ExternalAddress | null {
     return this.take(name, load, (a) => this.addr(a, none), note);
   }
   addr(a: Address | ExternalAddress | null, none: string): Partial<Field> & { value: string } {
