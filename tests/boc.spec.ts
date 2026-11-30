@@ -137,7 +137,7 @@ describe('orders of the public multisig contracts', () => {
     expect(v.story.print?.why).not.toMatch(/не подделка/);
     expect(v.story.term).toEqual({ expires: 1800000000, lastSend: 1800000000 - 3600 });
     expect(v.story.actions[0].title).toBe('Получатель сменит governor');
-    expect(v.story.actions[0].rows).toContainEqual({ label: 'governor', value: '', address: OWNER.toString() });
+    expect(v.story.actions[0].rows).toContainEqual(expect.objectContaining({ label: 'governor', value: '', address: OWNER.toString(), note: expect.stringMatching(/только если назначенное время смены governor уже прошло/) }));
     expect(v.story.actions[0].rows).toContainEqual({ label: 'Без изменений', value: 'interest manager, halter и approver' });
   });
 
@@ -218,7 +218,7 @@ describe('commands are never mistaken for one another', () => {
     const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgradeWith(wrapper))).endCell());
     const rows = v.story.actions[0].rows;
     expect([rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash, rows.find((r) => r.label === 'Хэш ячейки по ссылке')?.hash]).toEqual([hex(wrapper), hex(inner)]);
-    expect(rows.find((r) => r.label === 'Хэш выполняемого кода')?.note).toMatch(/всё, что выполнится/);
+    expect(rows.find((r) => r.label === 'Хэш выполняемого кода')?.note).toMatch(/вместе с ячейками по ссылкам; код и данные, которые уже есть у получателя, в него не входят/);
     expect(rows.find((r) => r.label === 'Затем выполнит')?.note).toMatch(/Сверьте его хэш$/);
   });
 
@@ -258,7 +258,32 @@ describe('commands are never mistaken for one another', () => {
     expect([rows.find((r) => r.label === 'Код')?.hash, rows.find((r) => r.label === 'Хэш выполняемого кода')?.hash]).toEqual([hex(fresh), hex(after)]);
   });
 
+  it('a cell first met as data and then sent as a message gives the mode to that message, not to one found inside the data', () => {
+    const inner = send(beginCell().storeUint(0x139a1b4e, 32).storeUint(0, 64).endCell());
+    const outer = beginCell().store(storeMessageRelaxed(internal({ to: OWNER, value: toNano('1'), body: beginCell().storeUint(0, 32).storeStringTail('x').storeRef(inner).endCell() }), { forceRef: true })).endCell();
+    const upgrade = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(1).storeBit(0).storeBit(0).storeRef(outer).endCell();
+    const v = view(beginCell().storeUint(1800000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(upgrade)).storeUint(128, 8).storeRef(outer).endCell());
+    expect(v.story.actions.map((a) => [a.to.address, a.amount])).toEqual([[POOL.toString(), ton(toNano('0.5'))], [OWNER.toString(), 'весь баланс']]);
+  });
+
+  it('a command recognised inside payload data is shown in Pro and told nowhere in plain view', () => {
+    const lookalike = beginCell().storeUint(0x96e7f528, 32).storeUint(0, 64).storeBit(0).storeBit(0).storeBit(1).storeRef(beginCell().storeUint(0xff00, 16).endCell()).endCell();
+    const body = beginCell().storeUint(0x0f8a7ea5, 32).storeUint(7, 64).storeCoins(5n).storeAddress(OWNER).storeAddress(POOL).storeBit(1).storeRef(lookalike).storeCoins(0n).storeBit(0).endCell();
+    const v = view(walletV4(1, [send(body)]));
+    expect([v.rawBytes, v.story.actions.map((a) => a.title)]).toEqual([0, ['Перевод jetton']]);
+    expect(v.warnings.map((w) => w.key)).toContain('after');
+    expect(v.story.checks.map((c) => c.text).join(' ')).not.toMatch(/выполнит код/);
+  });
+
+  it('a body with bits past the fields of its command is told as unread, neither as that command nor as a bare transfer', () => {
+    const body = beginCell().storeUint(0x79e7c016, 32).storeUint(0, 64).storeAddress(OWNER).storeUint(1, 9).endCell();
+    const v = view(walletV4(1, [send(body)]));
+    expect([v.story.actions[0].title, v.story.plain]).toEqual(['Сообщение с неразобранным телом', expect.stringMatching(/тело не разобрано/)]);
+    expect(v.rawBytes).toBeGreaterThan(0);
+  });
+
   it('the time a governor change is asked for keeps its seconds and is not promised to be accepted', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-01T00:00:00Z'));
     const at = 1800000059;
     const body = beginCell().storeUint(0x9971881c, 32).storeUint(0, 64).storeUint(at, 48).endCell();
     const act = view(beginCell().storeUint(1900000000n * 2n ** 32n, 64).storeUint(3, 8).storeRef(send(body)).endCell()).story.actions[0];
@@ -268,6 +293,7 @@ describe('commands are never mistaken for one another', () => {
     const late = view(beginCell().storeUint(1900000000n * 2n ** 32n, 64).storeUint(3, 8)
       .storeRef(send(beginCell().storeUint(0x9971881c, 32).storeUint(0, 64).storeUint(soon, 48).endCell())).endCell()).story.actions[0];
     expect([act.rows[0].warn, late.rows[0].warn]).toEqual([false, true]);
+    jest.useRealTimers();
   });
 
   it('halt and unhalt are told of the recipient, since a controller takes them as well as the pool', () => {

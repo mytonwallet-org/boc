@@ -1,6 +1,6 @@
 import { Address, Cell, Dictionary } from '@ton/core';
 import { BocFile, parseFile } from './bocFile';
-import { Extension, Found, Layout, Role, buildLayout } from './layout';
+import { Extension, Found, Layout, Role, UNREAD_BODY, buildLayout } from './layout';
 import { MultisigV2Op, V1_NEW_QUERY_CUTOFF } from './ops';
 import { bytesWord, cellsWord, local, messagesWord, plural, sendModeText, ton, utc } from './words';
 
@@ -59,7 +59,10 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
       if (!read(...roles.map(([k]) => k))) return undefined;
       const changed = roles.filter(([k]) => isSet(f(k)));
       const kept = roles.filter(([k]) => !isSet(f(k))).map(([, label]) => label);
-      const rows: Row[] = changed.map(([k, label]) => ({ label, value: '', address: f(k) }));
+      const rows: Row[] = changed.map(([k, label]) => ({
+        label, value: '', address: f(k),
+        note: k === 'governor' ? 'пул примет всю команду, только если назначенное время смены governor уже прошло' : undefined,
+      }));
       if (kept.length) rows.push({ label: 'Без изменений', value: join(kept) });
       const who = join(changed.map(([, label]) => label));
       return { title: changed.length ? `Получатель сменит ${who}` : 'Получатель не сменит ни одной роли', part: changed.length ? `сменит ${who}` : 'не сменит ни одной роли', rows };
@@ -85,7 +88,7 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
           ? { label: 'Затем выполнит', value: 'код из этого сообщения', warn: true, note: 'что делает этот код, страница не знает: он может изменить и код, и данные получателя. Сверьте его хэш' }
           : { label: 'Затем выполнит', value: 'ничего' },
       ];
-      if (after && afterHash) rows.push({ label: 'Хэш выполняемого кода', value: '', hash: afterHash, note: inner.length ? 'по нему сверяют всё, что выполнится: он покрывает и ячейки по ссылкам' : undefined });
+      if (after && afterHash) rows.push({ label: 'Хэш выполняемого кода', value: '', hash: afterHash, note: `покрывает весь код из сообщения${inner.length ? ' вместе с ячейками по ссылкам' : ''}; код и данные, которые уже есть у получателя, в него не входят` });
       // Sources compile to the inner cell when the outer one only passes arguments on, which the hash of the outer one alone would hide.
       for (const h of inner) rows.push({ label: 'Хэш ячейки по ссылке', value: '', hash: h, note: 'если код выше только передаёт параметры и переходит сюда, исходники дают этот хэш' });
       const what = [code ? 'заменит код' : '', data ? 'заменит данные' : '', after ? 'выполнит код из сообщения' : ''].filter(Boolean);
@@ -101,14 +104,16 @@ function poolCommand(m: MessageFound): Omit<Told, 'to' | 'amount'> | undefined {
 
 export function messageStory(m: MessageFound): Told {
   const op = m.op ?? '';
-  const jetton = op === 'jetton transfer';
-  const nft = op === 'nft transfer';
+  // A transfer is told as one only with the fields that say what moves and to whom.
+  const jetton = op === 'jetton transfer' && fieldOf(m, 'amount') !== undefined && fieldOf(m, 'destination') !== undefined;
+  const nft = op === 'nft transfer' && fieldOf(m, 'new_owner') !== undefined;
   const rows: Row[] = [];
   const to: Row = { label: jetton ? 'Jetton-кошелёк отправителя' : nft ? 'NFT' : 'Получатель', value: '', address: m.to };
   const mode: Row[] = m.mode === undefined ? [] : [{
     label: 'Режим отправки', value: sendModeText(m.mode), warn: (m.mode & (128 | 32)) !== 0,
     note: [m.mode & 128 ? 'сумма в сообщении не важна' : '', m.mode & 32 ? 'аккаунт отправителя будет удалён, если баланс станет нулевым' : ''].filter(Boolean).join('; ') || undefined,
   }];
+  if (op === UNREAD_BODY) return { title: 'Сообщение с неразобранным телом', to, amount: amountOf(m), rows: mode, part: `${amountOf(m)} на ${short(m.to)}, ${UNREAD_BODY}` };
   const text = fieldOf(m, 'комментарий') ?? (op.startsWith('комментарий') ? quoted(op) : undefined);
   if (jetton || nft) {
     const owner = fieldOf(m, jetton ? 'destination' : 'new_owner');
@@ -197,7 +202,7 @@ export function genericStory(layout: Layout, parsed: BocFile, root: Cell): Story
   const checks: Check[] = [layout.rawBytes ? { warn: true, text: `не прочитано ${bytesWord(layout.rawBytes)}` } : { ok: true, text: 'файл прочитан целиком' }];
   if (parsed.crcOk === false) checks.push({ warn: true, text: 'контрольная сумма не сошлась' });
   // What Pro flags on a bit is also said in plain view, where most readers stay.
-  for (const w of layout.warnings) if (w.key !== 'raw' && w.key !== 'crc') checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
+  for (const w of layout.warnings) if (w.key !== 'raw' && w.key !== 'crc' && layout.told.includes(w.key)) checks.push({ warn: true, text: w.text.charAt(0).toLowerCase() + w.text.slice(1) });
   const order = parsed.rootCount === 1 ? multisigStory(layout, found, internals) : undefined;
   if (order) {
     if (external?.to) order.facts.unshift({ label: 'Мультиподпись', value: '', address: external.to });

@@ -130,7 +130,7 @@ export function start(api) {
     const kv = (row) => `<div class="kv"><span class="kv-l">${esc(row.label)}</span>${value(row)}</div>`;
     const problems = call.tone === 'warn' && call.problems.length ? `<ul class="probs">${call.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
     const term = story.term
-      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени (${utcOf(story.term.expires)} UTC)${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `Первый раз отправить в сеть нужно до ${fmt(story.term.lastSend)} по вашему времени (${utcOf(story.term.lastSend)} UTC): позже мультиподпись не примет новый ордер, которому не хватает подписей. Подписи к уже отправленному она принимает до конца срока` })
+      ? kv({ label: 'Срок ордера', value: `до ${fmt(story.term.expires)} по вашему времени (${utcOf(story.term.expires)} UTC)${set.expired ? ', истёк' : `, осталось ${leftWord(story.term.expires * 1000 - Date.now())}`}`, warn: set.expired || set.late, note: `Первый раз отправить в сеть нужно до ${fmt(story.term.lastSend)} по вашему времени (${utcOf(story.term.lastSend)} UTC): в последний час мультиподпись с порогом больше одной подписи новый ордер не примет, даже подписанный всеми заранее. Подписи к уже отправленному она принимает до конца срока` })
       : '';
     const hash = story.print
       ? `<section class="hash"><div class="hash-h"><h2>${esc(story.print.label)}</h2>${story.print.copy ? copyButton(story.print.hash, 'хэш') : ''}</div>`
@@ -145,7 +145,7 @@ export function start(api) {
       + hash
       + (term || story.facts.length ? `<div class="meta">${term}${story.facts.map(kv).join('')}</div>` : '')
       + `<ol class="acts">${acts}</ol>`
-      + `<p class="foot">Перепроверить: режим Pro показывает, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p></div>`;
+      + `<p class="foot">Страница читает, о чём сообщения просят получателя; выполнит ли он просьбу, зависит от его кода и состояния. Перепроверить: режим Pro показывает, из каких битов взято каждое значение${set.multisig && api.recheck ? `; ${api.recheck}` : ''}.</p></div>`;
   }
 
   // The two modes are independent views of one file: switching keeps each one's own scroll and selection.

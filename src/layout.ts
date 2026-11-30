@@ -6,7 +6,7 @@ import { BocFile, FileCell, toHex } from './bocFile';
 import { OPS, bitsWord, bytesWord, cellsWord, opName, plural, refsWord, sendModeText, ton, utc } from './words';
 
 export type Role =
-  | { kind: 'auto' } | { kind: 'v1-order' } | { kind: 'message'; mode?: number } | { kind: 'ext-message' } | { kind: 'signed-body' } | { kind: 'signature-list' }
+  | { kind: 'auto'; data?: boolean } | { kind: 'v1-order' } | { kind: 'message'; mode?: number } | { kind: 'ext-message' } | { kind: 'signed-body' } | { kind: 'signature-list' }
   | { kind: 'body'; message?: Found } | { kind: 'after-upgrade' } | { kind: 'custom'; name: string }
   | { kind: 'v2-new-order' } | { kind: 'v2-order-data' } | { kind: 'v2-action' } | { kind: 'state-init' } | { kind: 'out-list' } | { kind: 'text-tail' }
   | { kind: 'code'; title?: string; warn?: WarnKey }
@@ -156,7 +156,7 @@ function readStateInitFields(r: Reader): void {
   void depth;
   r.take('special', (s) => (s.loadBit() ? [s.loadBit(), s.loadBit()] : null), (v) => ({ value: v === null ? 'нет' : `tick ${v[0]}, tock ${v[1]}` }), 'Признак особого контракта мастерчейна.');
   if (r.take('code', (s) => s.loadBit(), (v) => ({ value: v ? 'по ссылке' : 'нет' }), 'Код нового контракта.')) r.ref({ kind: 'code', title: 'код контракта' });
-  if (r.take('data', (s) => s.loadBit(), (v) => ({ value: v ? 'по ссылке' : 'нет' }), 'Начальные данные нового контракта.')) r.ref({ kind: 'auto' });
+  if (r.take('data', (s) => s.loadBit(), (v) => ({ value: v ? 'по ссылке' : 'нет' }), 'Начальные данные нового контракта.')) r.ref({ kind: 'auto', data: true });
   if (r.take('library', (s) => s.loadBit(), (v) => ({ value: v ? 'по ссылке' : 'нет' }), 'Библиотеки нового контракта.')) r.ref({ kind: 'raw', title: 'библиотеки', note: 'Словарь библиотек контракта.' });
 }
 
@@ -190,7 +190,7 @@ const ROLE_NOTES: Record<string, string> = {
 };
 
 function readEitherPayload(r: Reader, name: string): void {
-  if (r.take(name, (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'здесь же' }), 'Данные, которые получатель передаст дальше.')) r.ref({ kind: 'auto' });
+  if (r.take(name, (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'здесь же' }), 'Данные, которые получатель передаст дальше.')) r.ref({ kind: 'auto', data: true });
   else if (r.s.remainingBits > 0 || r.s.remainingRefs > 0) {
     r.section = name;
     if (r.s.remainingBits >= 32 && r.s.preloadUint(32) === 0) readBody(r);
@@ -240,7 +240,7 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
     r.take('amount', (s) => s.loadCoins(), (v) => num(v), 'Сколько jetton перевести, в минимальных единицах.');
     r.address('destination', anyAddress, 'Новый владелец jetton.');
     r.address('response_destination', anyAddress, 'Куда вернуть остаток TON.');
-    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные для кошелька jetton.')) r.ref({ kind: 'auto' });
+    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные для кошелька jetton.')) r.ref({ kind: 'auto', data: true });
     r.take('forward_ton_amount', (s) => s.loadCoins(), coins, 'Сколько TON переслать новому владельцу вместе с уведомлением.');
     readEitherPayload(r, 'forward_payload');
   }],
@@ -259,13 +259,13 @@ const SCHEMAS = new Map<number, (r: Reader) => void>([
   [Op.jetton.burn, (r) => {
     r.take('amount', (s) => s.loadCoins(), (v) => num(v), 'Сколько jetton сжечь.');
     r.address('response_destination', anyAddress, 'Куда вернуть остаток TON.');
-    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные.')) r.ref({ kind: 'auto' });
+    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные.')) r.ref({ kind: 'auto', data: true });
   }],
   [Op.jetton.excesses, () => undefined],
   [OPS.nft_transfer, (r) => {
     r.address('new_owner', anyAddress, 'Новый владелец NFT.');
     r.address('response_destination', anyAddress, 'Куда вернуть остаток TON.');
-    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные.')) r.ref({ kind: 'auto' });
+    if (r.take('custom_payload', (s) => s.loadBit(), (b) => ({ value: b ? 'по ссылке' : 'нет' }), 'Дополнительные данные.')) r.ref({ kind: 'auto', data: true });
     r.take('forward_amount', (s) => s.loadCoins(), coins, 'Сколько TON переслать новому владельцу.');
     readEitherPayload(r, 'forward_payload');
   }],
@@ -460,7 +460,7 @@ function readInstructions(r: Reader): number {
     for (let k = r.s.remainingRefs; k < refs; k++) {
       r.refs.push(op.$ === 'DICTPUSHCONST'
         ? { kind: 'dict', keyBits: op.arg0, width: op.arg0, prefix: '', value: 'code', what: 'метод' }
-        : DATA_REFS.has(op.$) ? { kind: 'auto' } : { kind: 'code', title: 'продолжение кода' });
+        : DATA_REFS.has(op.$) ? { kind: 'auto', data: true } : { kind: 'code', title: 'продолжение кода' });
     }
     count += 1;
   }
@@ -505,9 +505,22 @@ function readCell(role: Role, cell: Cell, ctx: Ctx): Reading {
       return readMessage(r, false, role.mode);
     }
     case 'body': {
+      // The op belongs to the attempt that read the whole cell: one that named a command and then failed leaves none behind.
       let op: string | undefined;
-      const keep = (read: (x: Reader) => string | undefined) => (x: Reader) => (op = read(x));
-      const reading = tryRead(cell, ctx, [asCell(keep(walletV5)), (x) => { op = readBody(x); return x.done('команда', 'Тело сообщения: что именно получатель должен сделать.'); }, asCell(keep(readAuto))])!;
+      const keep = (read: (x: Reader) => string | undefined): Attempt => (x) => {
+        let got: string | undefined;
+        const reading = asCell((y) => (got = read(y)))(x);
+        op = got;
+        return reading;
+      };
+      const command: Attempt = (x) => {
+        const got = readBody(x);
+        const reading = x.done('команда', 'Тело сообщения: что именно получатель должен сделать.');
+        op = got;
+        return reading;
+      };
+      const reading = tryRead(cell, ctx, [keep(walletV5), command, keep(readAuto)]);
+      if (!reading) throw new Error('the body did not read');
       if (role.message?.kind === 'message') {
         role.message.op = op;
         role.message.fields = storyFields(reading.fields);
@@ -668,9 +681,12 @@ function readDictNode(r: Reader, role: Extract<Role, { kind: 'dict' }>): Reading
 export type Layout = {
   nodes: Node[]; roots: number[]; warnings: { key: WarnKey; text: string; targets: { node: number; label: string }[] }[];
   marks: [number, number, string][]; size: string; hex: string; rawBytes: number; firstMessage?: number; found: Found[]; rootTitle: string;
+  // The warnings that follow from what the file itself does, apart from those of formats recognised inside payload data.
+  told: WarnKey[];
 };
 
 const MAX_FOUND = 1024;
+export const UNREAD_BODY = 'тело не разобрано';
 const address4 = (byte: number) => byte.toString(16).toUpperCase().padStart(4, '0');
 
 export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, name: Namer, ext?: Extension): Layout {
@@ -700,34 +716,21 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
   });
 
   const seen = new Map<number, Node>();
-  const foundIn = new Map<number, Found[]>();
-  const bodyIn = new Map<number, Pick<Extract<Found, { kind: 'message' }>, 'op' | 'fields'>>();
+  const tops: [FileCell, Role][] = [];
+  const readChecked = (role: Role, cell: Cell, into: Ctx): Reading => {
+    const reading = readCell(role, cell, into);
+    const covered = reading.fields.reduce((at, f) => (f.start === at ? f.end : NaN), 0);
+    if (covered !== cell.bits.length || reading.refs.length !== cell.refs.length) throw new Error('fields do not cover the cell');
+    return reading;
+  };
   let firstMessage: number | undefined;
   let rootTitle = '';
   function cellNode(info: FileCell, role: Role, parent: Node | null): void {
     const base = (info.start + 2 + info.hashes.length) * 8;
     const dataEnd = base + info.data.length * 8;
+    if (!parent) tops.push([info, role]);
     const again = seen.get(info.index);
     if (again) {
-      // Each repeat replays what the cell holds, so a crafted file of shared cells is capped instead of doubling at every level.
-      const found1 = ctx.found.length;
-      if (ctx.found.length < MAX_FOUND) ctx.found.push(...(foundIn.get(info.index) ?? []).slice(0, MAX_FOUND - ctx.found.length));
-      // A body several messages share is read once, but each of those messages carries its command.
-      // What a cell says depends on the role it is read in, and the first reading may have been in another one.
-      if (role.kind === 'body' && role.message?.kind === 'message') {
-        if (!bodyIn.has(info.index) && info.cell) {
-          try {
-            readCell(role, info.cell, { name: ctx.name, found: [], ext: ctx.ext });
-            bodyIn.set(info.index, { op: role.message.op, fields: role.message.fields });
-          } catch { /* the message stays without a command */ }
-        }
-        Object.assign(role.message, bodyIn.get(info.index));
-      }
-      if (role.kind === 'message' && role.mode !== undefined) {
-        const at = ctx.found.length - (foundIn.get(info.index)?.length ?? 0);
-        const first = ctx.found[at];
-        if (at >= found1 && first?.kind === 'message' && first.type === 'internal') ctx.found[at] = { ...first, mode: role.mode };
-      }
       const node = add(parent, {
         kind: 'cell', label: `Ячейка ${info.index} · повтор`, value: 'та же ячейка, что выше', short: 'та же, что выше',
         b0: again.b0, b1: again.b1, cell: info.index, note: 'Одинаковые ячейки файл хранит один раз, а ссылаются на неё все родители.',
@@ -738,12 +741,9 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     const cell = info.cell;
     const bits = cell ? cell.bits.length : info.data.length * 8;
     let reading: Reading;
-    const found0 = ctx.found.length;
     try {
       if (!cell) throw new Error('the file did not load');
-      reading = readCell(role, cell, ctx);
-      const covered = reading.fields.reduce((at, f) => (f.start === at ? f.end : NaN), 0);
-      if (covered !== bits || reading.refs.length !== cell.refs.length) throw new Error('fields do not cover the cell');
+      reading = readChecked(role, cell, { name, found: [], ext });
     } catch {
       reading = { title: 'не разобрано', note: NOTES.cell, fields: bits ? [{ name: 'данные', start: 0, end: bits, value: 'не разобрано', raw: true, warnKey: 'raw', note: NOTES.raw }] : [], refs: info.refIndexes.map(() => ({ kind: 'auto' } as Role)), warnKey: 'raw' };
     }
@@ -776,13 +776,58 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
       add(node, { kind: 'field', leaf: true, meta: true, label: info.refs.length > 1 ? 'ссылки' : 'ссылка', value: `→ ${info.refIndexes.map((i) => `ячейка ${i}`).join(', ')}`, b0: dataEnd, b1: (info.end + 1) * 8, note: NOTES.refs, linkCells: info.refIndexes });
     }
     info.refIndexes.forEach((index, i) => cellNode(parsed.cells[index], reading.refs[i] ?? { kind: 'auto' }, node));
-    foundIn.set(info.index, ctx.found.slice(found0));
-    if (role.kind === 'body' && role.message?.kind === 'message') bodyIn.set(info.index, { op: role.message.op, fields: role.message.fields });
+  }
+
+  // What a cell tells the plain view depends on the role it is read in, so it is worked out per cell and role and never replayed
+  // from the first reading. The memo keeps a crafted file of shared cells from being walked once per path.
+  type Told = { found: Found[]; warns: Set<WarnKey>; body?: Pick<Extract<Found, { kind: 'message' }>, 'op' | 'fields'> };
+  const told = new Map<string, Told>();
+  const roleKey = (role: Role) => JSON.stringify(role, (k, v) => (k === 'message' ? undefined : typeof v === 'bigint' ? String(v) : v));
+  function tell(info: FileCell, role: Role): Told {
+    const key = `${info.index}|${roleKey(role)}`;
+    const hit = told.get(key);
+    if (hit) return hit;
+    const out: Told = { found: [], warns: new Set() };
+    told.set(key, out);
+    // Data the recipient reads by rules of its own: what looks like a message or a command inside it is shown in Pro and told nowhere.
+    if (role.kind === 'raw' || (role.kind === 'auto' && role.data)) {
+      if (role.kind === 'raw' && role.warn) out.warns.add(role.warn);
+      return out;
+    }
+    const scratch: Ctx = { name, found: [], ext };
+    const holder = role.kind === 'body' && role.message ? ({ kind: 'message', type: 'internal' } as Extract<Found, { kind: 'message' }>) : undefined;
+    let refs: Role[] = [];
+    try {
+      if (!info.cell) throw new Error('the file did not load');
+      const reading = readChecked(holder ? { kind: 'body', message: holder } : role, info.cell, scratch);
+      refs = reading.refs;
+      for (const f of reading.fields) if (f.warnKey) out.warns.add(f.warnKey);
+      if (reading.warnKey) out.warns.add(reading.warnKey);
+      out.found.push(...scratch.found);
+      if (holder) out.body = { op: holder.op, fields: holder.fields };
+    } catch {
+      // An unread cell tells nothing, except that the message it is the body of does carry one.
+      if (holder) out.body = { op: UNREAD_BODY };
+    }
+    info.refIndexes.forEach((index, i) => {
+      const childRole: Role = refs[i] ?? { kind: 'auto' };
+      const child = tell(parsed.cells[index], childRole);
+      if (childRole.kind === 'body' && childRole.message?.kind === 'message' && child.body) Object.assign(childRole.message, child.body);
+      out.found.push(...child.found.slice(0, Math.max(0, MAX_FOUND - out.found.length)));
+      child.warns.forEach((w) => out.warns.add(w));
+    });
+    return out;
   }
   parsed.rootIndexes.forEach((index, r) => cellNode(parsed.cells[index], r === 0 ? rootRole : { kind: 'auto' }, null));
   parsed.cells.forEach((info) => { if (!seen.has(info.index)) cellNode(info, { kind: 'auto' }, null); });
   if (parsed.crc) {
     add(null, { kind: 'field', leaf: true, meta: true, label: 'crc32c', value: parsed.crcOk ? 'сошлась' : 'не сошлась', b0: (file.length - 4) * 8, b1: file.length * 8, note: NOTES.crc, warnKey: parsed.crcOk ? undefined : 'crc' });
+  }
+  const toldWarns = new Set<WarnKey>();
+  for (const [info, role] of tops) {
+    const part = tell(info, role);
+    ctx.found.push(...part.found.slice(0, Math.max(0, MAX_FOUND - ctx.found.length)));
+    part.warns.forEach((w) => toldWarns.add(w));
   }
   const leaves = nodes.filter((n) => n.leaf).sort((a, b) => a.b0 - b.b0);
   if (leaves.reduce((at, leaf) => (leaf.b0 === at ? leaf.b1 : NaN), 0) !== file.length * 8) throw new Error('rows do not cover every bit of the file exactly once');
@@ -811,5 +856,6 @@ export function buildLayout(file: Uint8Array, parsed: BocFile, rootRole: Role, n
     firstMessage,
     found: ctx.found,
     rootTitle,
+    told: [...toldWarns],
   };
 }
